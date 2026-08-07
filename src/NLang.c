@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <tokens.h>
 #include <types.h>
+#include <lexer.h>
 
 INT32 NMain(INT32 **dd)
 {
