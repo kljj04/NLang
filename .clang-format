@@ -23,6 +23,10 @@ AlignConsecutiveDeclarations:
 
 AlignConsecutiveAssignments:
   Enabled: true
-  AcrossEmptyLines: false
+  AcrossEmptyLines: true
   AcrossComments: false
   AlignCompound: false
+
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 2

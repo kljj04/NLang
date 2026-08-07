@@ -1,6 +1,6 @@
 # makefile
 # NLang Project
-# Copyright (C) 2026 NLang Developer kljj04
+# Copyright(C) 2026 NLang Developer kljj04
 
 TARGET      = $(HOME)/바탕화면/NLang/NLang/interpreter/NLang
 
@@ -9,7 +9,8 @@ CC          = clang
 CFLAGS      = -Wall -Wextra \
 			  -std=c11 -I$(CURDIR)/include \
 			  -g -Wno-unused-parameter \
-			  -Isrc/include
+			  -Isrc/include \
+			  -Isrc/common
 
 LDFLAGS     = -fuse-ld=lld -Wl,-e,NMain -nostartfiles
 

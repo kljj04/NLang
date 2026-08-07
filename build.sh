@@ -1,8 +1,8 @@
 #!/bin/bash
-#--------------
+#--------------------
 # build.sh
 # NLang Project
-# Copyright (C) 2026 NLang Developer kljj04
+# Copyright(C) 2026 NLang Developer kljj04
 
 CYAN="\033[36m"
 GREEN="\033[32m"
@@ -10,7 +10,6 @@ RED="\033[31m"
 YELLOW="\033[33m"
 RESET="\033[0m"
 
-set +m 2>/dev/null
 
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_ROOT" || exit 1
@@ -18,7 +17,8 @@ cd "$PROJECT_ROOT" || exit 1
 TARGET_DIR="$PROJECT_ROOT/NLang/interpreter"
 TARGET="$TARGET_DIR/NLang"
 
-Cleanup() {
+Cleanup()
+{
     local status=$?
     if [ $status -ne 0 ] && [ $status -ne 130 ]; then
         echo -e "${RED}[-] Process terminated with exit code $status.${RESET}"
