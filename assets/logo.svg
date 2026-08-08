@@ -1,0 +1,44 @@
+<svg width="760" height="220" viewBox="0 0 760 220" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">NLang logo</title>
+  <desc id="desc">A geometric orange N mark beside the NLang wordmark.</desc>
+
+  <defs>
+    <style>
+      .word-main { fill: #171A21; }
+      .word-rest { fill: #2B303B; }
+      @media (prefers-color-scheme: dark) {
+        .word-main { fill: #F8FAFC; }
+        .word-rest { fill: #D7DCE5; }
+      }
+    </style>
+    <linearGradient id="nlang-orange" x1="42" y1="34" x2="182" y2="186" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB000"/>
+      <stop offset="1" stop-color="#FF6A00"/>
+    </linearGradient>
+    <filter id="soft-shadow" x="0" y="0" width="220" height="220" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#111827" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#soft-shadow)">
+    <rect x="28" y="28" width="164" height="164" rx="34" fill="#141820"/>
+    <path d="M73 158V62L149 158V62" stroke="url(#nlang-orange)" stroke-width="24" stroke-linecap="butt" stroke-linejoin="miter"/>
+    <path d="M151 84L170 110L151 136" stroke="#FFF4DF" stroke-width="13" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
+
+  <g aria-label="NLang">
+    <text x="230" y="130"
+          class="word-main"
+          font-family="JetBrains Mono, Cascadia Code, Fira Code, Menlo, Consolas, monospace"
+          font-size="82"
+          font-weight="800"
+          letter-spacing="0">N</text>
+    <text x="288" y="130"
+          class="word-rest"
+          font-family="JetBrains Mono, Cascadia Code, Fira Code, Menlo, Consolas, monospace"
+          font-size="82"
+          font-weight="800"
+          letter-spacing="0">Lang</text>
+    <rect x="230" y="146" width="438" height="8" fill="#FF7A00"/>
+  </g>
+</svg>

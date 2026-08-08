@@ -1,0 +1,4 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- 모든 선의 두께(stroke-width)를 32로 통일하여 균형 잡힌 N을 만듭니다. -->
+  <path d="M75 200V56L181 200V56" stroke="#FF8C00" stroke-width="32" stroke-linecap="butt" stroke-linejoin="miter"/>
+</svg>

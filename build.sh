@@ -1,5 +1,5 @@
 #!/bin/bash
-#--------------------
+# --------------------
 # build.sh
 # NLang Project
 # Copyright(C) 2026 NLang Developer kljj04
@@ -15,7 +15,7 @@ PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_ROOT" || exit 1
 
 TARGET_DIR="$PROJECT_ROOT/NLang/interpreter"
-TARGET="$TARGET_DIR/NLang"
+TARGET="$TARGET_DIR/nlang"
 
 Cleanup()
 {
@@ -44,7 +44,9 @@ if [ ! -f "$TARGET" ]; then
     exit 1
 fi
 
-if ! grep -q "alias nlang=" ~/.bashrc 2>/dev/null; then
+if grep -q "alias nlang=" ~/.bashrc 2>/dev/null; then
+    sed -i "s|^alias nlang=.*|alias nlang='$TARGET'|" ~/.bashrc
+else
     echo "alias nlang='$TARGET'" >> ~/.bashrc
     echo -e "${GREEN}    [+] Registered 'nlang' alias to ~/.bashrc${RESET}"
 fi

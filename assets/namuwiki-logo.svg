@@ -1,0 +1,16 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">NLang</title>
+  <desc id="desc">A simple orange hexagon with a tall white N for NLang.</desc>
+
+  <defs>
+    <linearGradient id="orange" x1="132" y1="74" x2="380" y2="438" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB321"/>
+      <stop offset="1" stop-color="#F06A00"/>
+    </linearGradient>
+  </defs>
+
+  <path d="M256 58L420 153V359L256 454L92 359V153L256 58Z" fill="url(#orange)"/>
+  <path d="M256 90L392 169V343L256 422L120 343V169L256 90Z" stroke="white" stroke-width="15" stroke-opacity="0.28"/>
+
+  <path d="M180 348V164L332 348V164" stroke="white" stroke-width="38" stroke-linecap="butt" stroke-linejoin="miter"/>
+</svg>

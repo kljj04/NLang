@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include <uchar.h>
 
@@ -21,15 +22,16 @@ typedef int64_t     INT64;
 typedef __int128    INT128;
 typedef char        CHAR8;
 typedef char16_t    CHAR16;
-typedef void        VOID;
-typedef __fp16      FLOAT16;
+typedef uint16_t    FLOAT16;
 typedef float       FLOAT32;
 typedef double      FLOAT64;
 typedef __float128  FLOAT128;
+typedef void        VOID;
 
 #define PACKED __attribute__((packed))
 #define STATIC static
 #define CONST const
+#define EXTERN extern
 #define TRUE ((BOOLEAN)1)
 #define FALSE ((BOOLEAN)0)
 #define ASM __asm__ volatile
