@@ -106,7 +106,7 @@
       "patterns": [
         {
           "name": "storage.type.n",
-          "match": "\\b(?:set|const|type|enum|struct)\\b"
+          "match": "\\b(?:set|include|const|type|enum|struct)\\b"
         },
         {
           "name": "keyword.control.n",
@@ -122,7 +122,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.n",
-          "match": "\\b(?:print|read)\\b(?=\\s*\\()"
+          "match": "\\b(?:print|read|argc|arg|readfile|writefile|appendfile|exists|len|charat|substr)\\b(?=\\s*\\()"
         }
       ]
     },

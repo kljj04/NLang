@@ -1,0 +1,143 @@
+set printTokenName(TOKEN_TYPES kind) {
+    if (kind == TOKEN_EOF) {
+        print("TOKEN_EOF");
+    } else if (kind == TOKEN_UNKNOWN) {
+        print("TOKEN_UNKNOWN");
+    } else if (kind == TOKEN_TYPE_INTEGER) {
+        print("TOKEN_TYPE_INTEGER");
+    } else if (kind == TOKEN_TYPE_FLOAT) {
+        print("TOKEN_TYPE_FLOAT");
+    } else if (kind == TOKEN_TYPE_STRING) {
+        print("TOKEN_TYPE_STRING");
+    } else if (kind == TOKEN_TYPE_CHAR) {
+        print("TOKEN_TYPE_CHAR");
+    } else if (kind == TOKEN_IDENTIFIER) {
+        print("TOKEN_IDENTIFIER");
+    } else if (kind == TOKEN_KW_SET) {
+        print("TOKEN_KW_SET");
+    } else if (kind == TOKEN_KW_CONST) {
+        print("TOKEN_KW_CONST");
+    } else if (kind == TOKEN_KW_IF) {
+        print("TOKEN_KW_IF");
+    } else if (kind == TOKEN_KW_ELSE) {
+        print("TOKEN_KW_ELSE");
+    } else if (kind == TOKEN_KW_LOOP) {
+        print("TOKEN_KW_LOOP");
+    } else if (kind == TOKEN_KW_RETURN) {
+        print("TOKEN_KW_RETURN");
+    } else if (kind == TOKEN_KW_STOP) {
+        print("TOKEN_KW_STOP");
+    } else if (kind == TOKEN_KW_RESUME) {
+        print("TOKEN_KW_RESUME");
+    } else if (kind == TOKEN_KW_TRUE) {
+        print("TOKEN_KW_TRUE");
+    } else if (kind == TOKEN_KW_FALSE) {
+        print("TOKEN_KW_FALSE");
+    } else if (kind == TOKEN_KW_QUIT) {
+        print("TOKEN_KW_QUIT");
+    } else if (kind == TOKEN_KW_TYPE) {
+        print("TOKEN_KW_TYPE");
+    } else if (kind == TOKEN_KW_ENUM) {
+        print("TOKEN_KW_ENUM");
+    } else if (kind == TOKEN_KW_STRUCT) {
+        print("TOKEN_KW_STRUCT");
+    } else if (kind == TOKEN_OP_PLUS) {
+        print("TOKEN_OP_PLUS");
+    } else if (kind == TOKEN_OP_INCREMENT) {
+        print("TOKEN_OP_INCREMENT");
+    } else if (kind == TOKEN_OP_MINUS) {
+        print("TOKEN_OP_MINUS");
+    } else if (kind == TOKEN_OP_DECREMENT) {
+        print("TOKEN_OP_DECREMENT");
+    } else if (kind == TOKEN_OP_STAR) {
+        print("TOKEN_OP_STAR");
+    } else if (kind == TOKEN_OP_SLASH) {
+        print("TOKEN_OP_SLASH");
+    } else if (kind == TOKEN_OP_PERCENT) {
+        print("TOKEN_OP_PERCENT");
+    } else if (kind == TOKEN_OP_ASSIGN) {
+        print("TOKEN_OP_ASSIGN");
+    } else if (kind == TOKEN_OP_EQ) {
+        print("TOKEN_OP_EQ");
+    } else if (kind == TOKEN_OP_NEQ) {
+        print("TOKEN_OP_NEQ");
+    } else if (kind == TOKEN_OP_LT) {
+        print("TOKEN_OP_LT");
+    } else if (kind == TOKEN_OP_GT) {
+        print("TOKEN_OP_GT");
+    } else if (kind == TOKEN_OP_LTE) {
+        print("TOKEN_OP_LTE");
+    } else if (kind == TOKEN_OP_GTE) {
+        print("TOKEN_OP_GTE");
+    } else if (kind == TOKEN_OP_AND) {
+        print("TOKEN_OP_AND");
+    } else if (kind == TOKEN_OP_OR) {
+        print("TOKEN_OP_OR");
+    } else if (kind == TOKEN_OP_NOT) {
+        print("TOKEN_OP_NOT");
+    } else if (kind == TOKEN_OP_BIT_AND) {
+        print("TOKEN_OP_BIT_AND");
+    } else if (kind == TOKEN_OP_BIT_OR) {
+        print("TOKEN_OP_BIT_OR");
+    } else if (kind == TOKEN_OP_BIT_XOR) {
+        print("TOKEN_OP_BIT_XOR");
+    } else if (kind == TOKEN_OP_BIT_NOT) {
+        print("TOKEN_OP_BIT_NOT");
+    } else if (kind == TOKEN_OP_LSHIFT) {
+        print("TOKEN_OP_LSHIFT");
+    } else if (kind == TOKEN_OP_RSHIFT) {
+        print("TOKEN_OP_RSHIFT");
+    } else if (kind == TOKEN_OP_NAND) {
+        print("TOKEN_OP_NAND");
+    } else if (kind == TOKEN_OP_NOR) {
+        print("TOKEN_OP_NOR");
+    } else if (kind == TOKEN_OP_RLSHIFT) {
+        print("TOKEN_OP_RLSHIFT");
+    } else if (kind == TOKEN_OP_RRSHIFT) {
+        print("TOKEN_OP_RRSHIFT");
+    } else if (kind == TOKEN_OP_SWAP) {
+        print("TOKEN_OP_SWAP");
+    } else if (kind == TOKEN_OP_DOT) {
+        print("TOKEN_OP_DOT");
+    } else if (kind == TOKEN_OP_ARROW) {
+        print("TOKEN_OP_ARROW");
+    } else if (kind == TOKEN_DELIM_LPAREN) {
+        print("TOKEN_DELIM_LPAREN");
+    } else if (kind == TOKEN_DELIM_RPAREN) {
+        print("TOKEN_DELIM_RPAREN");
+    } else if (kind == TOKEN_DELIM_LBRACE) {
+        print("TOKEN_DELIM_LBRACE");
+    } else if (kind == TOKEN_DELIM_RBRACE) {
+        print("TOKEN_DELIM_RBRACE");
+    } else if (kind == TOKEN_DELIM_LBRACKET) {
+        print("TOKEN_DELIM_LBRACKET");
+    } else if (kind == TOKEN_DELIM_RBRACKET) {
+        print("TOKEN_DELIM_RBRACKET");
+    } else if (kind == TOKEN_DELIM_COMMA) {
+        print("TOKEN_DELIM_COMMA");
+    } else if (kind == TOKEN_DELIM_COLON) {
+        print("TOKEN_DELIM_COLON");
+    } else if (kind == TOKEN_DELIM_SEMICOLON) {
+        print("TOKEN_DELIM_SEMICOLON");
+    } else if (kind == TOKEN_INTERP_START) {
+        print("TOKEN_INTERP_START");
+    } else if (kind == TOKEN_INTERP_END) {
+        print("TOKEN_INTERP_END");
+    } else if (kind == TOKEN_STRING_PART) {
+        print("TOKEN_STRING_PART");
+    } else {
+        print("TOKEN_?");
+    }
+}
+
+set printToken() {
+    print("[Line <tokLine>, Col <tokCol>] ");
+    printTokenName(tokType);
+    print(" `");
+    if (tokType == TOKEN_TYPE_STRING) {
+        print("STRING");
+    } else {
+        print(tokText);
+    }
+    print("`\n");
+}

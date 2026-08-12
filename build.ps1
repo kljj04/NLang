@@ -1,5 +1,5 @@
 # build.ps1
-# NLang Project
+# N Bootstrap Project
 # Copyright(C) 2026 NLang Developer kljj04
 
 $ESC = [char]27
@@ -13,15 +13,15 @@ $RESET  = "$ESC[0m"
 $PROJECT_ROOT = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $PROJECT_ROOT
 
-$TARGET_DIR = Join-Path $PROJECT_ROOT "NLang\interpreter"
-$TARGET = Join-Path $TARGET_DIR "nlang.exe"
-
 Write-Host ""
-Write-Host "${YELLOW}NLang Builder v1.0.0${RESET}"
+Write-Host "${YELLOW}N Bootstrap Builder v0.1.0${RESET}"
 
-New-Item -ItemType Directory -Force -Path $TARGET_DIR | Out-Null
-
-Write-Host "${CYAN}[*] Compiling...${RESET}"
+$FALLBACK_NLANG = Join-Path $PROJECT_ROOT "..\NLang\NLang\interpreter\nlang.exe"
+if (!(Get-Command nlang -ErrorAction SilentlyContinue) -and !(Test-Path $FALLBACK_NLANG))
+{
+    Write-Host "${RED}[-] nlang command not found.${RESET}"
+    exit 1
+}
 
 $MAKE = $null
 
@@ -35,44 +35,17 @@ elseif (Get-Command mingw32-make -ErrorAction SilentlyContinue)
 }
 else
 {
-    Write-Host "${RED}    [-] GNU Make not found.${RESET}"
+    Write-Host "${RED}[-] GNU Make not found.${RESET}"
     exit 1
 }
 
-& $MAKE
+Write-Host "${CYAN}[*] Building bootstrap source...${RESET}"
+& $MAKE build
 
 if ($LASTEXITCODE -ne 0)
 {
     Write-Host "${RED}    [-] Build failed.${RESET}"
     exit 1
-}
-
-if (!(Test-Path $TARGET))
-{
-    Write-Host "${RED}    [-] Executable binary not found: $TARGET${RESET}"
-    exit 1
-}
-
-$PROFILE_DIR = Split-Path -Parent $PROFILE
-
-if (!(Test-Path $PROFILE_DIR))
-{
-    New-Item -ItemType Directory -Force -Path $PROFILE_DIR | Out-Null
-}
-
-if (!(Test-Path $PROFILE))
-{
-    New-Item -ItemType File -Force -Path $PROFILE | Out-Null
-}
-
-$PROFILE_CONTENT = Get-Content $PROFILE -Raw -ErrorAction SilentlyContinue
-
-if ($PROFILE_CONTENT -notmatch "function nlang")
-{
-    Add-Content $PROFILE ""
-    Add-Content $PROFILE "function nlang { & '$TARGET' @args }"
-
-    Write-Host "${GREEN}    [+] Registered 'nlang' command to PowerShell profile${RESET}"
 }
 
 Write-Host "${GREEN}[+] Build successful.${RESET}"

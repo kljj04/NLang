@@ -1,0 +1,13 @@
+// bootstrap lexer smoke input
+type Color = enum {
+    RED,
+    GREEN = 5,
+    BLUE
+};
+
+set arr = [1, 2, 3];
+loop(int i, len(arr), 1) {
+    if (arr[i] >= 2) {
+        print("arr<i> = <arr[i]>\n");
+    }
+}

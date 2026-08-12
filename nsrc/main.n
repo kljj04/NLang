@@ -1,0 +1,39 @@
+include "include/tokens.n";
+include "lexer/lexer.n";
+include "include/tokennames.n";
+include "parser/parser.n";
+
+if (argc() < 1) {
+    print("usage: nlang file [--tokens]\n");
+    quit;
+}
+
+string inputPath = arg(0);
+bool dumpTokens = FALSE;
+
+if (argc() > 1) {
+    dumpTokens = TRUE;
+}
+
+if (!exists(inputPath)) {
+    print("missing file: <inputPath>\n");
+    quit;
+}
+
+string source = readfile(inputPath);
+
+if (dumpTokens) {
+    print("N bootstrap lexer\n");
+    lexerInit(source);
+
+    loop (TRUE) {
+        lexerNext();
+        printToken();
+
+        if (tokType == TOKEN_EOF) {
+            stop;
+        }
+    }
+} else if (parseProgram(source)) {
+    print("parse OK\n");
+}

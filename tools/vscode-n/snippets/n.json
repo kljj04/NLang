@@ -13,6 +13,13 @@
     ],
     "description": "Declare an immutable value"
   },
+  "include": {
+    "prefix": "include",
+    "body": [
+      "include \"${1:path.n}\";"
+    ],
+    "description": "Include another N source file"
+  },
   "function": {
     "prefix": "fn",
     "body": [

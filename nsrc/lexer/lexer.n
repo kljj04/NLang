@@ -1,0 +1,364 @@
+string lexerSource = "";
+int lexerLength = 0;
+int lexerIndex = 0;
+int lexerLine = 1;
+int lexerCol = 1;
+
+TOKEN_TYPES tokType = TOKEN_EOF;
+string tokText = "";
+int tokLine = 1;
+int tokCol = 1;
+
+set lexerInit(string source) {
+    lexerSource = source;
+    lexerLength = len(source);
+    lexerIndex = 0;
+    lexerLine = 1;
+    lexerCol = 1;
+}
+
+set lexerAtEnd() {
+    return lexerIndex >= lexerLength;
+}
+
+set lexerPeek() {
+    if (lexerAtEnd()) {
+        return '\0';
+    }
+
+    return charat(lexerSource, lexerIndex);
+}
+
+set lexerPeekNext() {
+    if (lexerIndex + 1 >= lexerLength) {
+        return '\0';
+    }
+
+    return charat(lexerSource, lexerIndex + 1);
+}
+
+set lexerAdvance() {
+    char ch = lexerPeek();
+
+    if (!lexerAtEnd()) {
+        lexerIndex++;
+        if (ch == '\n') {
+            lexerLine++;
+            lexerCol = 1;
+        } else {
+            lexerCol++;
+        }
+    }
+
+    return ch;
+}
+
+set isAlpha(char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+}
+
+set isDigit(char ch) {
+    return ch >= '0' && ch <= '9';
+}
+
+set isAlphaNum(char ch) {
+    return isAlpha(ch) || isDigit(ch);
+}
+
+set strEq(string left, string right) {
+    int leftLen = len(left);
+    int rightLen = len(right);
+
+    if (leftLen != rightLen) {
+        return FALSE;
+    }
+
+    loop(int i, leftLen, 1) {
+        if (charat(left, i) != charat(right, i)) {
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+set skipWhitespaceAndComments() {
+    loop (!lexerAtEnd()) {
+        char ch = lexerPeek();
+
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+            lexerAdvance();
+        } else if (ch == '/' && lexerPeekNext() == '/') {
+            loop (!lexerAtEnd() && lexerPeek() != '\n') {
+                lexerAdvance();
+            }
+        } else {
+            return;
+        }
+    }
+}
+
+set setToken(TOKEN_TYPES kind, int start, int end, int line, int col) {
+    tokType = kind;
+    tokText = substr(lexerSource, start, end - start);
+    tokLine = line;
+    tokCol = col;
+}
+
+set keywordType(string text) {
+    if (strEq(text, "set")) {
+        return TOKEN_KW_SET;
+    } else if (strEq(text, "const")) {
+        return TOKEN_KW_CONST;
+    } else if (strEq(text, "if")) {
+        return TOKEN_KW_IF;
+    } else if (strEq(text, "else")) {
+        return TOKEN_KW_ELSE;
+    } else if (strEq(text, "loop")) {
+        return TOKEN_KW_LOOP;
+    } else if (strEq(text, "return")) {
+        return TOKEN_KW_RETURN;
+    } else if (strEq(text, "stop")) {
+        return TOKEN_KW_STOP;
+    } else if (strEq(text, "resume")) {
+        return TOKEN_KW_RESUME;
+    } else if (strEq(text, "TRUE")) {
+        return TOKEN_KW_TRUE;
+    } else if (strEq(text, "FALSE")) {
+        return TOKEN_KW_FALSE;
+    } else if (strEq(text, "quit")) {
+        return TOKEN_KW_QUIT;
+    } else if (strEq(text, "type")) {
+        return TOKEN_KW_TYPE;
+    } else if (strEq(text, "enum")) {
+        return TOKEN_KW_ENUM;
+    } else if (strEq(text, "struct")) {
+        return TOKEN_KW_STRUCT;
+    }
+
+    return TOKEN_IDENTIFIER;
+}
+
+set scanIdentifier(int start, int line, int col) {
+    loop (!lexerAtEnd() && isAlphaNum(lexerPeek())) {
+        lexerAdvance();
+    }
+
+    string text = substr(lexerSource, start, lexerIndex - start);
+    tokType = keywordType(text);
+    tokText = text;
+    tokLine = line;
+    tokCol = col;
+}
+
+set scanNumber(int start, int line, int col) {
+    bool isFloat = FALSE;
+
+    loop (!lexerAtEnd() && isDigit(lexerPeek())) {
+        lexerAdvance();
+    }
+
+    if (lexerPeek() == '.' && isDigit(lexerPeekNext())) {
+        isFloat = TRUE;
+        lexerAdvance();
+        loop (!lexerAtEnd() && isDigit(lexerPeek())) {
+            lexerAdvance();
+        }
+    }
+
+    if (isFloat) {
+        setToken(TOKEN_TYPE_FLOAT, start, lexerIndex, line, col);
+    } else {
+        setToken(TOKEN_TYPE_INTEGER, start, lexerIndex, line, col);
+    }
+}
+
+set scanString(int start, int line, int col) {
+    loop (!lexerAtEnd() && lexerPeek() != '"') {
+        if (lexerPeek() == '\\') {
+            lexerAdvance();
+        }
+        lexerAdvance();
+    }
+
+    if (!lexerAtEnd()) {
+        lexerAdvance();
+    }
+
+    tokType = TOKEN_TYPE_STRING;
+    tokText = substr(lexerSource, start + 1, (lexerIndex - start) - 2);
+    tokLine = line;
+    tokCol = col;
+}
+
+set scanChar(int start, int line, int col) {
+    if (!lexerAtEnd() && lexerPeek() == '\\') {
+        lexerAdvance();
+    }
+    if (!lexerAtEnd()) {
+        lexerAdvance();
+    }
+    if (!lexerAtEnd() && lexerPeek() == 39) {
+        lexerAdvance();
+    }
+
+    tokType = TOKEN_TYPE_CHAR;
+    tokText = substr(lexerSource, start + 1, (lexerIndex - start) - 2);
+    tokLine = line;
+    tokCol = col;
+}
+
+set scanOperatorOrDelimiter(int start, int line, int col, char ch) {
+    if (ch == '+') {
+        if (lexerPeek() == '+') {
+            lexerAdvance();
+            setToken(TOKEN_OP_INCREMENT, start, lexerIndex, line, col);
+        } else {
+            setToken(TOKEN_OP_PLUS, start, lexerIndex, line, col);
+        }
+    } else if (ch == '-') {
+        if (lexerPeek() == '-') {
+            lexerAdvance();
+            setToken(TOKEN_OP_DECREMENT, start, lexerIndex, line, col);
+        } else if (lexerPeek() == '>') {
+            lexerAdvance();
+            setToken(TOKEN_OP_ARROW, start, lexerIndex, line, col);
+        } else {
+            setToken(TOKEN_OP_MINUS, start, lexerIndex, line, col);
+        }
+    } else if (ch == '*') {
+        setToken(TOKEN_OP_STAR, start, lexerIndex, line, col);
+    } else if (ch == '/') {
+        setToken(TOKEN_OP_SLASH, start, lexerIndex, line, col);
+    } else if (ch == '%') {
+        setToken(TOKEN_OP_PERCENT, start, lexerIndex, line, col);
+    } else if (ch == '=') {
+        if (lexerPeek() == '=') {
+            lexerAdvance();
+            setToken(TOKEN_OP_EQ, start, lexerIndex, line, col);
+        } else {
+            setToken(TOKEN_OP_ASSIGN, start, lexerIndex, line, col);
+        }
+    } else if (ch == '!') {
+        if (lexerPeek() == '=') {
+            lexerAdvance();
+            setToken(TOKEN_OP_NEQ, start, lexerIndex, line, col);
+        } else {
+            setToken(TOKEN_OP_NOT, start, lexerIndex, line, col);
+        }
+    } else if (ch == '<') {
+        if (lexerPeek() == '=' && lexerPeekNext() == '>') {
+            lexerAdvance();
+            lexerAdvance();
+            setToken(TOKEN_OP_SWAP, start, lexerIndex, line, col);
+        } else if (lexerPeek() == '=') {
+            lexerAdvance();
+            setToken(TOKEN_OP_LTE, start, lexerIndex, line, col);
+        } else if (lexerPeek() == '<') {
+            lexerAdvance();
+            if (lexerPeek() == '<') {
+                lexerAdvance();
+                setToken(TOKEN_OP_RLSHIFT, start, lexerIndex, line, col);
+            } else {
+                setToken(TOKEN_OP_LSHIFT, start, lexerIndex, line, col);
+            }
+        } else {
+            setToken(TOKEN_OP_LT, start, lexerIndex, line, col);
+        }
+    } else if (ch == '>') {
+        if (lexerPeek() == '=') {
+            lexerAdvance();
+            setToken(TOKEN_OP_GTE, start, lexerIndex, line, col);
+        } else if (lexerPeek() == '>') {
+            lexerAdvance();
+            if (lexerPeek() == '>') {
+                lexerAdvance();
+                setToken(TOKEN_OP_RRSHIFT, start, lexerIndex, line, col);
+            } else {
+                setToken(TOKEN_OP_RSHIFT, start, lexerIndex, line, col);
+            }
+        } else {
+            setToken(TOKEN_OP_GT, start, lexerIndex, line, col);
+        }
+    } else if (ch == '&') {
+        if (lexerPeek() == '&') {
+            lexerAdvance();
+            setToken(TOKEN_OP_AND, start, lexerIndex, line, col);
+        } else {
+            setToken(TOKEN_OP_BIT_AND, start, lexerIndex, line, col);
+        }
+    } else if (ch == '|') {
+        if (lexerPeek() == '|') {
+            lexerAdvance();
+            setToken(TOKEN_OP_OR, start, lexerIndex, line, col);
+        } else {
+            setToken(TOKEN_OP_BIT_OR, start, lexerIndex, line, col);
+        }
+    } else if (ch == '~') {
+        if (lexerPeek() == '&') {
+            lexerAdvance();
+            setToken(TOKEN_OP_NAND, start, lexerIndex, line, col);
+        } else if (lexerPeek() == '|') {
+            lexerAdvance();
+            setToken(TOKEN_OP_NOR, start, lexerIndex, line, col);
+        } else {
+            setToken(TOKEN_OP_BIT_NOT, start, lexerIndex, line, col);
+        }
+    } else if (ch == '^') {
+        setToken(TOKEN_OP_BIT_XOR, start, lexerIndex, line, col);
+    } else if (ch == '.') {
+        setToken(TOKEN_OP_DOT, start, lexerIndex, line, col);
+    } else if (ch == '(') {
+        setToken(TOKEN_DELIM_LPAREN, start, lexerIndex, line, col);
+    } else if (ch == ')') {
+        setToken(TOKEN_DELIM_RPAREN, start, lexerIndex, line, col);
+    } else if (ch == '{') {
+        setToken(TOKEN_DELIM_LBRACE, start, lexerIndex, line, col);
+    } else if (ch == '}') {
+        setToken(TOKEN_DELIM_RBRACE, start, lexerIndex, line, col);
+    } else if (ch == '[') {
+        setToken(TOKEN_DELIM_LBRACKET, start, lexerIndex, line, col);
+    } else if (ch == ']') {
+        setToken(TOKEN_DELIM_RBRACKET, start, lexerIndex, line, col);
+    } else if (ch == ',') {
+        setToken(TOKEN_DELIM_COMMA, start, lexerIndex, line, col);
+    } else if (ch == ':') {
+        setToken(TOKEN_DELIM_COLON, start, lexerIndex, line, col);
+    } else if (ch == ';') {
+        setToken(TOKEN_DELIM_SEMICOLON, start, lexerIndex, line, col);
+    } else {
+        setToken(TOKEN_UNKNOWN, start, lexerIndex, line, col);
+    }
+}
+
+set lexerNext() {
+    skipWhitespaceAndComments();
+
+    int start = lexerIndex;
+    int line = lexerLine;
+    int col = lexerCol;
+
+    if (lexerAtEnd()) {
+        tokType = TOKEN_EOF;
+        tokText = "";
+        tokLine = line;
+        tokCol = col;
+        return tokType;
+    }
+
+    char ch = lexerAdvance();
+
+    if (isAlpha(ch)) {
+        scanIdentifier(start, line, col);
+    } else if (isDigit(ch)) {
+        scanNumber(start, line, col);
+    } else if (ch == '"') {
+        scanString(start, line, col);
+    } else if (ch == 39) {
+        scanChar(start, line, col);
+    } else {
+        scanOperatorOrDelimiter(start, line, col, ch);
+    }
+
+    return tokType;
+}

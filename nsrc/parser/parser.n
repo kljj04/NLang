@@ -1,0 +1,330 @@
+bool parserHadError = FALSE;
+
+set parserInit(string source) {
+    lexerInit(source);
+    parserHadError = FALSE;
+    parserNext();
+}
+
+set parserNext() {
+    lexerNext();
+}
+
+set parserTokenName(TOKEN_TYPES kind) {
+    printTokenName(kind);
+}
+
+set parserError(string message) {
+    if (!parserHadError) {
+        print("parse error at line <tokLine>, col <tokCol>: <message>\n");
+        parserHadError = TRUE;
+    }
+}
+
+set parserConsume(TOKEN_TYPES kind, string message) {
+    if (tokType == kind) {
+        parserNext();
+        return TRUE;
+    }
+
+    parserError(message);
+    return FALSE;
+}
+
+set parserIsTypeStart() {
+    return tokType == TOKEN_KW_SET || tokType == TOKEN_IDENTIFIER;
+}
+
+set parseBalancedExpression(TOKEN_TYPES stopA, TOKEN_TYPES stopB, TOKEN_TYPES stopC) {
+    int parenDepth = 0;
+    int bracketDepth = 0;
+    int braceDepth = 0;
+    bool sawToken = FALSE;
+
+    loop (!parserHadError && tokType != TOKEN_EOF) {
+        if (parenDepth == 0 && bracketDepth == 0 && braceDepth == 0) {
+            if (tokType == stopA || tokType == stopB || tokType == stopC) {
+                return sawToken;
+            }
+            if (tokType == TOKEN_DELIM_RPAREN || tokType == TOKEN_DELIM_RBRACKET || tokType == TOKEN_DELIM_RBRACE) {
+                return sawToken;
+            }
+        }
+
+        sawToken = TRUE;
+
+        if (tokType == TOKEN_DELIM_LPAREN) {
+            parenDepth++;
+        } else if (tokType == TOKEN_DELIM_RPAREN) {
+            if (parenDepth == 0) {
+                return TRUE;
+            }
+            parenDepth--;
+        } else if (tokType == TOKEN_DELIM_LBRACKET) {
+            bracketDepth++;
+        } else if (tokType == TOKEN_DELIM_RBRACKET) {
+            if (bracketDepth == 0) {
+                return TRUE;
+            }
+            bracketDepth--;
+        } else if (tokType == TOKEN_DELIM_LBRACE) {
+            braceDepth++;
+        } else if (tokType == TOKEN_DELIM_RBRACE) {
+            if (braceDepth == 0) {
+                return TRUE;
+            }
+            braceDepth--;
+        }
+
+        parserNext();
+    }
+
+    if (parenDepth != 0) {
+        parserError("expected ')' after expression");
+        return FALSE;
+    }
+    if (bracketDepth != 0) {
+        parserError("expected ']' after expression");
+        return FALSE;
+    }
+    if (braceDepth != 0) {
+        parserError("expected '}' after expression");
+        return FALSE;
+    }
+
+    return sawToken;
+}
+
+set parseEnumBody() {
+    if (!parserConsume(TOKEN_DELIM_LBRACE, "expected '{' after enum")) {
+        return FALSE;
+    }
+
+    loop (!parserHadError && tokType != TOKEN_EOF && tokType != TOKEN_DELIM_RBRACE) {
+        if (!parserConsume(TOKEN_IDENTIFIER, "expected enum member name")) {
+            return FALSE;
+        }
+
+        if (tokType == TOKEN_OP_ASSIGN) {
+            parserNext();
+            parseBalancedExpression(TOKEN_DELIM_COMMA, TOKEN_DELIM_RBRACE, TOKEN_EOF);
+        }
+
+        if (tokType == TOKEN_DELIM_COMMA) {
+            parserNext();
+        } else if (tokType != TOKEN_DELIM_RBRACE) {
+            parserError("expected ',' or '}' after enum member");
+            return FALSE;
+        }
+    }
+
+    return parserConsume(TOKEN_DELIM_RBRACE, "expected '}' after enum body");
+}
+
+set parseTypeDeclaration() {
+    parserNext();
+    if (!parserConsume(TOKEN_IDENTIFIER, "expected type name")) {
+        return FALSE;
+    }
+    if (!parserConsume(TOKEN_OP_ASSIGN, "expected '=' after type name")) {
+        return FALSE;
+    }
+
+    if (tokType == TOKEN_KW_ENUM) {
+        parserNext();
+        if (!parseEnumBody()) {
+            return FALSE;
+        }
+    } else if (tokType == TOKEN_KW_STRUCT) {
+        parserNext();
+        if (!parseStructBody()) {
+            return FALSE;
+        }
+    } else if (parserIsTypeStart()) {
+        parserNext();
+    } else {
+        parserError("expected type expression");
+        return FALSE;
+    }
+
+    return parserConsume(TOKEN_DELIM_SEMICOLON, "expected ';' after type declaration");
+}
+
+set parseStructBody() {
+    if (!parserConsume(TOKEN_DELIM_LBRACE, "expected '{' after struct")) {
+        return FALSE;
+    }
+
+    loop (!parserHadError && tokType != TOKEN_EOF && tokType != TOKEN_DELIM_RBRACE) {
+        if (!parserIsTypeStart()) {
+            parserError("expected field type");
+            return FALSE;
+        }
+        parserNext();
+
+        if (tokType == TOKEN_OP_STAR) {
+            parserNext();
+        }
+
+        if (!parserConsume(TOKEN_IDENTIFIER, "expected field name")) {
+            return FALSE;
+        }
+
+        if (tokType == TOKEN_DELIM_LBRACKET) {
+            parserNext();
+            parserConsume(TOKEN_DELIM_RBRACKET, "expected ']' after field array marker");
+        }
+
+        if (!parserConsume(TOKEN_DELIM_SEMICOLON, "expected ';' after field")) {
+            return FALSE;
+        }
+    }
+
+    return parserConsume(TOKEN_DELIM_RBRACE, "expected '}' after struct body");
+}
+
+set parseDeclarationStatement() {
+    parserNext();
+
+    if (tokType == TOKEN_DELIM_LPAREN) {
+        parseBalancedExpression(TOKEN_DELIM_RPAREN, TOKEN_EOF, TOKEN_EOF);
+        parserConsume(TOKEN_DELIM_RPAREN, "expected ')' after cast type");
+    }
+
+    loop (!parserHadError) {
+        if (tokType == TOKEN_OP_STAR) {
+            parserNext();
+        }
+
+        if (!parserConsume(TOKEN_IDENTIFIER, "expected variable name")) {
+            return FALSE;
+        }
+
+        if (tokType == TOKEN_DELIM_LBRACKET) {
+            parserNext();
+            if (tokType != TOKEN_DELIM_RBRACKET) {
+                parseBalancedExpression(TOKEN_DELIM_RBRACKET, TOKEN_EOF, TOKEN_EOF);
+            }
+            parserConsume(TOKEN_DELIM_RBRACKET, "expected ']' after array declaration");
+        }
+
+        if (tokType == TOKEN_OP_ASSIGN) {
+            parserNext();
+            parseBalancedExpression(TOKEN_DELIM_COMMA, TOKEN_DELIM_SEMICOLON, TOKEN_EOF);
+        }
+
+        if (tokType == TOKEN_DELIM_COMMA) {
+            parserNext();
+        } else {
+            return parserConsume(TOKEN_DELIM_SEMICOLON, "expected ';' after declaration");
+        }
+    }
+
+    return FALSE;
+}
+
+set parseTypedDeclarationStatement() {
+    parserNext();
+
+    if (tokType == TOKEN_OP_STAR) {
+        parserNext();
+    }
+
+    if (!parserConsume(TOKEN_IDENTIFIER, "expected variable name")) {
+        return FALSE;
+    }
+
+    if (tokType == TOKEN_OP_ASSIGN) {
+        parserNext();
+        parseBalancedExpression(TOKEN_DELIM_SEMICOLON, TOKEN_EOF, TOKEN_EOF);
+    }
+
+    return parserConsume(TOKEN_DELIM_SEMICOLON, "expected ';' after declaration");
+}
+
+set parseBlock() {
+    if (!parserConsume(TOKEN_DELIM_LBRACE, "expected '{' before block")) {
+        return FALSE;
+    }
+
+    loop (!parserHadError && tokType != TOKEN_EOF && tokType != TOKEN_DELIM_RBRACE) {
+        parseStatement();
+    }
+
+    return parserConsume(TOKEN_DELIM_RBRACE, "expected '}' after block");
+}
+
+set parseIfStatement() {
+    parserNext();
+    if (!parserConsume(TOKEN_DELIM_LPAREN, "expected '(' after if")) {
+        return FALSE;
+    }
+    parseBalancedExpression(TOKEN_DELIM_RPAREN, TOKEN_EOF, TOKEN_EOF);
+    parserConsume(TOKEN_DELIM_RPAREN, "expected ')' after if condition");
+    parseBlock();
+
+    if (tokType == TOKEN_KW_ELSE) {
+        parserNext();
+        if (tokType == TOKEN_KW_IF) {
+            parseIfStatement();
+        } else {
+            parseBlock();
+        }
+    }
+
+    return TRUE;
+}
+
+set parseLoopStatement() {
+    parserNext();
+    if (!parserConsume(TOKEN_DELIM_LPAREN, "expected '(' after loop")) {
+        return FALSE;
+    }
+    parseBalancedExpression(TOKEN_DELIM_RPAREN, TOKEN_EOF, TOKEN_EOF);
+    parserConsume(TOKEN_DELIM_RPAREN, "expected ')' after loop header");
+    return parseBlock();
+}
+
+set parseExpressionStatement() {
+    parseBalancedExpression(TOKEN_DELIM_SEMICOLON, TOKEN_EOF, TOKEN_EOF);
+    return parserConsume(TOKEN_DELIM_SEMICOLON, "expected ';' after expression");
+}
+
+set parseStatement() {
+    if (tokType == TOKEN_KW_TYPE) {
+        return parseTypeDeclaration();
+    }
+    if (tokType == TOKEN_KW_SET || tokType == TOKEN_KW_CONST) {
+        return parseDeclarationStatement();
+    }
+    if (tokType == TOKEN_KW_IF) {
+        return parseIfStatement();
+    }
+    if (tokType == TOKEN_KW_LOOP) {
+        return parseLoopStatement();
+    }
+    if (tokType == TOKEN_KW_RETURN) {
+        parserNext();
+        parseBalancedExpression(TOKEN_DELIM_SEMICOLON, TOKEN_EOF, TOKEN_EOF);
+        return parserConsume(TOKEN_DELIM_SEMICOLON, "expected ';' after return");
+    }
+    if (tokType == TOKEN_KW_STOP || tokType == TOKEN_KW_RESUME || tokType == TOKEN_KW_QUIT) {
+        parserNext();
+        return parserConsume(TOKEN_DELIM_SEMICOLON, "expected ';' after keyword");
+    }
+    if (tokType == TOKEN_DELIM_LBRACE) {
+        return parseBlock();
+    }
+
+    return parseExpressionStatement();
+}
+
+set parseProgram(string source) {
+    parserInit(source);
+
+    loop (!parserHadError && tokType != TOKEN_EOF) {
+        parseStatement();
+    }
+
+    return !parserHadError;
+}

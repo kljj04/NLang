@@ -1,26 +1,20 @@
 # makefile
-# NLang Project
+# N Bootstrap Project
 # Copyright(C) 2026 NLang Developer kljj04
 
-TARGET_DIR   = $(CURDIR)/NLang/interpreter
+NLANG_ON_PATH := $(shell command -v nlang 2>/dev/null)
+NLANG ?= $(if $(NLANG_ON_PATH),$(NLANG_ON_PATH),../NLang/NLang/interpreter/nlang)
 
-TARGET_LINUX = $(TARGET_DIR)/nlang
-TARGET_WIN   = $(TARGET_DIR)/nlang.exe
-LEGACY_TARGET_LINUX = $(TARGET_DIR)/NLang
-LEGACY_TARGET_WIN   = $(TARGET_DIR)/NLang.exe
+BUILD_DIR = build
+BUNDLE    = $(BUILD_DIR)/nbootstrap.bundle.n
+TARGET    = $(BUILD_DIR)/nlang
+ENTRY     = nsrc/main.n
+RUN_ARGS ?= fixtures/input.n
 
-CC = clang
+rwildcard = $(foreach d,$(wildcard $1/*),$(call rwildcard,$d,$2)) $(wildcard $1/$2)
 
-CFLAGS = -Wall -Wextra \
-		 -std=c11 -I$(CURDIR)/include \
-		 -g -Wno-unused-parameter \
-		 -Isrc/include \
-		 -Isrc/common
-
-WIN_TARGET_FLAG = --target=x86_64-w64-mingw32
-
-LDFLAGS_LINUX = -fuse-ld=lld
-LDFLAGS_WIN   = $(WIN_TARGET_FLAG) -fuse-ld=lld
+NSRCS = $(sort $(call rwildcard,nsrc,*.n))
+TESTS = $(sort $(wildcard tests/*.n))
 
 MAKEFLAGS += --no-print-directory --silent
 
@@ -33,80 +27,48 @@ PRINT_YELLOW = printf '%b\n' '$(YELLOW)$(1)$(RESET)'
 PRINT_CYAN   = printf '%b\n' '$(CYAN)$(1)$(RESET)'
 PRINT_GREEN  = printf '%b\n' '$(GREEN)$(1)$(RESET)'
 
-rwildcard = $(foreach d,$(wildcard $1/*),$(call rwildcard,$d,$2)) $(wildcard $1/$2)
-
-SRCS = $(call rwildcard,src,*.c)
-DEPS = $(call rwildcard,src,*.h) $(call rwildcard,src,*.inc)
-
-OBJS_LINUX = $(patsubst src/%.c,build/obj/linux/%.o,$(SRCS))
-OBJS_WIN   = $(patsubst src/%.c,build/obj/windows/%.o,$(SRCS))
-
 ifeq ($(OS),Windows_NT)
-
-	HOST_OS = windows
-
 	MKDIR_P = powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path '$(1)' | Out-Null"
 	RM_RF   = powershell -NoProfile -Command "if (Test-Path '$(1)') { Remove-Item -Recurse -Force '$(1)' }"
-
-	BUILD_OBJS    = $(OBJS_WIN)
-	BUILD_TARGETS = $(TARGET_WIN)
-
+	TOUCH   = powershell -NoProfile -Command "New-Item -ItemType File -Force -Path '$(1)' | Out-Null"
 else
-
-	UNAME_S := $(shell uname -s)
-
-	ifeq ($(UNAME_S),Linux)
-
-		HOST_OS = linux
-
-		MKDIR_P = mkdir -p $(1)
-		RM_RF   = rm -rf $(1)
-
-		BUILD_OBJS    = $(OBJS_LINUX) $(OBJS_WIN)
-		BUILD_TARGETS = $(TARGET_LINUX) $(TARGET_WIN)
-
-	else
-
-		$(error Unsupported host OS: $(UNAME_S))
-
-	endif
-
+	MKDIR_P = mkdir -p $(1)
+	RM_RF   = rm -rf $(1)
+	TOUCH   = touch $(1)
 endif
 
-.PHONY: all clean compile link
+.PHONY: all bundle run build native test clean
 
-all:
+all: build
+
+bundle: $(BUNDLE)
+
+$(BUNDLE): $(NSRCS)
+	@$(call MKDIR_P,$(BUILD_DIR))
+	@cp $(ENTRY) $@
+
+run: $(NSRCS)
+	@$(call PRINT_YELLOW,    [*] run:)
+	@$(NLANG) $(ENTRY) $(RUN_ARGS)
+
+build: $(NSRCS)
 	@$(call PRINT_YELLOW,    [*] compile:)
-	@$(MAKE) compile
-	@$(call PRINT_CYAN,        [*] Success)
-	@$(call PRINT_YELLOW,    [*] link:)
-	@$(MAKE) link
-	@$(call PRINT_CYAN,        [*] Success)
+	@$(call MKDIR_P,$(BUILD_DIR))
+	@$(NLANG) $(ENTRY) -o $(TARGET)
 	@$(call PRINT_GREEN,    [*] Done.)
 
-compile: $(BUILD_OBJS)
+native: build
 
-link: $(BUILD_TARGETS)
-
-build/obj/linux/%.o: src/%.c $(DEPS)
-	@$(call MKDIR_P,$(dir $@))
-	@$(CC) $(CFLAGS) -c $< -o $@
-
-build/obj/windows/%.o: src/%.c $(DEPS)
-	@$(call MKDIR_P,$(dir $@))
-	@$(CC) $(WIN_TARGET_FLAG) $(CFLAGS) -c $< -o $@
-
-$(TARGET_LINUX): $(OBJS_LINUX)
-	@$(call MKDIR_P,$(dir $@))
-	@$(CC) $(OBJS_LINUX) -o $@ $(CFLAGS) $(LDFLAGS_LINUX)
-
-$(TARGET_WIN): $(OBJS_WIN)
-	@$(call MKDIR_P,$(dir $@))
-	@$(CC) $(OBJS_WIN) -o $@ $(CFLAGS) $(LDFLAGS_WIN)
+test: $(BUNDLE)
+	@$(call PRINT_YELLOW,    [*] test:)
+	@if [ -z "$(TESTS)" ]; then \
+		printf '%b\n' '$(YELLOW)        [!] no tests/*.n files yet$(RESET)'; \
+	else \
+		for test in $(TESTS); do \
+			printf '%b\n' "$(CYAN)        [*] $$test$(RESET)"; \
+			$(NLANG) "$$test"; \
+		done; \
+	fi
 
 clean:
-	@$(call RM_RF,build)
-	@$(call RM_RF,$(TARGET_LINUX))
-	@$(call RM_RF,$(TARGET_WIN))
-	@$(call RM_RF,$(LEGACY_TARGET_LINUX))
-	@$(call RM_RF,$(LEGACY_TARGET_WIN))
+	@$(call RM_RF,$(BUILD_DIR))

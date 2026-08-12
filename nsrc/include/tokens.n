@@ -1,12 +1,4 @@
-// token.h
-// NLang Project
-// Copyright (C) 2026 NLang Developer kljj04
-
-#pragma once
-
-#include <types.h>
-
-typedef enum
+type TOKEN_TYPES = enum
 {
     TOKEN_EOF = 0,         // EOF
     TOKEN_UNKNOWN,         // ERR
@@ -76,38 +68,4 @@ typedef enum
     TOKEN_INTERP_START,    // <
     TOKEN_INTERP_END,      // >
     TOKEN_STRING_PART      // STRING
-} TOKEN_TYPES;
-
-typedef enum
-{
-    PREC_NONE = 0,
-    PREC_ASSIGNMENT,   // =
-    PREC_SWAP,         // <=>
-    PREC_LOGICAL_OR,   // ||
-    PREC_LOGICAL_AND,  // &&
-    PREC_EQUALITY,     // ==, !=
-    PREC_RELATIONAL,   // <, >, <=, >=
-    PREC_BIT_OR,       // |
-    PREC_BIT_XOR,      // ^
-    PREC_BIT_AND,      // &
-    PREC_BIT_NAND_NOR, // ~&, ~|
-    PREC_SHIFT,        // <<, >>, <<<, >>>
-    PREC_TERM,         // +, -
-    PREC_FACTOR,       // *, /, %
-    PREC_UNARY,        // !, ~, +, -
-    PREC_CALL          // (), []
-} PRECEDENCE;
-
-typedef struct
-{
-    UINT32 line;
-    UINT32 column;
-} LOCATION;
-
-typedef struct
-{
-    TOKEN_TYPES  type;
-    CONST CHAR8 *value;
-    UINT32       ValueLen;
-    LOCATION     location;
-} TOKEN;
+};

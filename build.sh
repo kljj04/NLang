@@ -1,7 +1,6 @@
 #!/bin/bash
-# --------------------
 # build.sh
-# NLang Project
+# N Bootstrap Project
 # Copyright(C) 2026 NLang Developer kljj04
 
 CYAN="\033[36m"
@@ -10,12 +9,8 @@ RED="\033[31m"
 YELLOW="\033[33m"
 RESET="\033[0m"
 
-
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_ROOT" || exit 1
-
-TARGET_DIR="$PROJECT_ROOT/NLang/interpreter"
-TARGET="$TARGET_DIR/nlang"
 
 Cleanup()
 {
@@ -27,28 +22,19 @@ Cleanup()
 trap Cleanup EXIT INT TERM
 
 printf "\n"
-echo -e "${YELLOW}NLang Builder v1.0.0${RESET}"
+echo -e "${YELLOW}N Bootstrap Builder v0.1.0${RESET}"
 
-mkdir -p "$TARGET_DIR"
+if ! command -v nlang >/dev/null 2>&1 && [ ! -x "$PROJECT_ROOT/../NLang/NLang/interpreter/nlang" ]; then
+    echo -e "${RED}[-] nlang command not found.${RESET}"
+    exit 1
+fi
 
-echo -e "${CYAN}[*] Compiling...${RESET}"
-make
+echo -e "${CYAN}[*] Building bootstrap source...${RESET}"
+make build
 
 if [ $? -ne 0 ]; then
     echo -e "${RED}    [-] Build failed.${RESET}"
     exit 1
-fi
-
-if [ ! -f "$TARGET" ]; then
-    echo -e "${RED}    [-] Executable binary not found: $TARGET${RESET}"
-    exit 1
-fi
-
-if grep -q "alias nlang=" ~/.bashrc 2>/dev/null; then
-    sed -i "s|^alias nlang=.*|alias nlang='$TARGET'|" ~/.bashrc
-else
-    echo "alias nlang='$TARGET'" >> ~/.bashrc
-    echo -e "${GREEN}    [+] Registered 'nlang' alias to ~/.bashrc${RESET}"
 fi
 
 echo -e "${GREEN}[+] Build successful.${RESET}"

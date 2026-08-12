@@ -5,7 +5,7 @@ const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
-const { fileURLToPath } = require("url");
+const { fileURLToPath, pathToFileURL } = require("url");
 const {
   CompletionItemKind,
   createConnection,
@@ -25,6 +25,7 @@ const documents = new (require("vscode-languageserver/node").TextDocuments)(Text
 
 const keywords = [
   "set",
+  "include",
   "const",
   "type",
   "enum",
@@ -40,7 +41,7 @@ const keywords = [
   "FALSE"
 ];
 
-const builtins = ["print", "read", "readfile", "writefile", "appendfile", "exists", "len", "charat", "substr"];
+const builtins = ["print", "read", "argc", "arg", "readfile", "writefile", "appendfile", "exists", "len", "charat", "substr"];
 const primitiveTypes = ["int", "integer", "float", "double", "char", "string", "bool", "boolean"];
 const semanticTokenTypes = ["variable", "parameter", "function", "type", "enumMember", "keyword"];
 const semanticTokenModifiers = ["declaration", "readonly"];
@@ -51,7 +52,8 @@ let workspaceFolders = [];
 let settings = {
   executablePath: "",
   diagnostics: {
-    useInterpreter: true
+    useInterpreter: true,
+    bootstrapBundleMode: true
   }
 };
 
@@ -123,6 +125,7 @@ connection.onHover((params) => {
   const word = getWordAt(document, params.position);
   const docs = {
     set: "Declares a mutable variable or function.",
+    include: "Expands another N source file before parsing.",
     const: "Declares an immutable value.",
     type: "Declares a type alias, enum type, or struct type.",
     enum: "Defines an enum type body.",
@@ -133,6 +136,8 @@ connection.onHover((params) => {
     quit: "Terminates the program immediately.",
     print: "Writes values without adding a newline.",
     read: "Reads one line from stdin into a variable.",
+    argc: "Returns the number of program arguments.",
+    arg: "Returns a program argument by zero-based index.",
     readfile: "Reads an entire file into a string.",
     writefile: "Writes a string to a file.",
     appendfile: "Appends a string to a file.",
@@ -182,7 +187,7 @@ async function validateAllDocuments() {
 
 async function validateTextDocument(document) {
   const basicDiagnostics = runBasicDiagnostics(document);
-  const nlangDiagnostics = await runNlangDiagnostics(document);
+  const nlangDiagnostics = isBootstrapSourceDocument(document) ? [] : await runNlangDiagnostics(document);
   const diagnostics = mergeDiagnostics(basicDiagnostics, suppressCoveredNlangDiagnostics(basicDiagnostics, nlangDiagnostics));
 
   connection.sendDiagnostics({
@@ -651,7 +656,7 @@ function collectBracedBodyLines(tokens, keyword) {
 
 function addUndefinedIdentifierDiagnostics(document, diagnostics) {
   const tokens = scanSemanticTokens(document);
-  const symbols = collectSemanticSymbolNames(tokens);
+  const symbols = collectDocumentSemanticSymbols(document, tokens);
 
   for (const token of tokens) {
     if (token.kind !== "identifier") {
@@ -673,6 +678,149 @@ function addUndefinedIdentifierDiagnostics(document, diagnostics) {
       message: `undefined identifier '${token.value}'`,
       source: "n"
     });
+  }
+}
+
+function collectDocumentSemanticSymbols(document, tokens) {
+  if (!isBootstrapSourceDocument(document)) {
+    return collectSemanticSymbolNames(tokens);
+  }
+
+  return collectBootstrapSemanticSymbols(document, tokens);
+}
+
+function isBootstrapSourceDocument(document) {
+  if (!settings.diagnostics || settings.diagnostics.bootstrapBundleMode === false) {
+    return false;
+  }
+  if (!document || !document.uri || !document.uri.startsWith("file:")) {
+    return false;
+  }
+
+  const filePath = fileURLToPath(document.uri);
+  return path.extname(filePath) === ".n" && getBootstrapSourceRoot(filePath) !== null;
+}
+
+function collectBootstrapSemanticSymbols(document, currentTokens) {
+  const filePath = fileURLToPath(document.uri);
+  const sourceRoot = getBootstrapSourceRoot(filePath);
+  const root = sourceRoot ? path.dirname(sourceRoot) : path.dirname(path.dirname(filePath));
+  const sourceUnits = [];
+  const seedSymbols = emptySemanticSymbols();
+  const symbols = emptySemanticSymbols();
+  const files = listBootstrapSourceFiles(root);
+
+  for (const sourceFile of files) {
+    const sourceText = readSourceFileForSymbols(sourceFile, filePath, document);
+    if (sourceText === null) {
+      continue;
+    }
+
+    const sourceTokens = path.resolve(sourceFile) === path.resolve(filePath)
+      ? currentTokens
+      : scanTextSemanticTokens(sourceText);
+    sourceUnits.push({
+      tokens: sourceTokens,
+      isCurrent: path.resolve(sourceFile) === path.resolve(filePath)
+    });
+    mergeSemanticSymbols(seedSymbols, collectSemanticSymbolNames(sourceTokens), false);
+  }
+
+  for (const sourceUnit of sourceUnits) {
+    mergeSemanticSymbols(
+      symbols,
+      collectSemanticSymbolNames(sourceUnit.tokens, seedSymbols.types),
+      sourceUnit.isCurrent
+    );
+  }
+
+  if (files.length === 0) {
+    mergeSemanticSymbols(symbols, collectSemanticSymbolNames(currentTokens), true);
+  }
+
+  return symbols;
+}
+
+function listBootstrapSourceFiles(root) {
+  const sourceDir = path.join(root, "nsrc");
+  return listNFilesRecursive(sourceDir).sort();
+}
+
+function getBootstrapSourceRoot(filePath) {
+  const parts = path.resolve(filePath).split(path.sep);
+  const index = parts.lastIndexOf("nsrc");
+  if (index < 0) {
+    return null;
+  }
+
+  return parts.slice(0, index + 1).join(path.sep) || path.sep;
+}
+
+function listNFilesRecursive(dir) {
+  const files = [];
+
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const entryPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        files.push(...listNFilesRecursive(entryPath));
+      } else if (entry.isFile() && entry.name.endsWith(".n")) {
+        files.push(entryPath);
+      }
+    }
+  } catch (error) {
+    return files;
+  }
+
+  return files;
+}
+
+function readSourceFileForSymbols(sourceFile, currentPath, currentDocument) {
+  if (path.resolve(sourceFile) === path.resolve(currentPath)) {
+    return currentDocument.getText();
+  }
+
+  const openDocument = documents.get(pathToFileURL(sourceFile).toString());
+  if (openDocument) {
+    return openDocument.getText();
+  }
+
+  return readTextFile(sourceFile);
+}
+
+function readTextFile(filePath) {
+  try {
+    return fs.readFileSync(filePath, "utf8");
+  } catch (error) {
+    return null;
+  }
+}
+
+function emptySemanticSymbols() {
+  return {
+    variables: new Set(),
+    parameters: new Set(),
+    constants: new Set(),
+    functions: new Set(),
+    types: new Set(primitiveTypes),
+    enumTags: new Set(),
+    enumMembers: new Set(),
+    structTags: new Set(),
+    declarations: new Set()
+  };
+}
+
+function mergeSemanticSymbols(target, source, includeDeclarations) {
+  for (const key of ["variables", "parameters", "constants", "functions", "types", "enumTags", "enumMembers", "structTags"]) {
+    for (const value of source[key]) {
+      target[key].add(value);
+    }
+  }
+
+  if (includeDeclarations) {
+    for (const value of source.declarations) {
+      target.declarations.add(value);
+    }
   }
 }
 
@@ -708,8 +856,12 @@ function addPatternDiagnostics(document, diagnostics) {
 
   const adjacentCallString = /\b[A-Za-z_][A-Za-z0-9_]*\s+"/g;
   while ((match = adjacentCallString.exec(text))) {
-    const quoteOffset = match.index + match[0].lastIndexOf("\"");
     const previousToken = match[0].match(/^[A-Za-z_][A-Za-z0-9_]*/);
+    if (previousToken && previousToken[0] === "include") {
+      continue;
+    }
+
+    const quoteOffset = match.index + match[0].lastIndexOf("\"");
     const diagnosticOffset = previousToken ? match.index + previousToken[0].length : quoteOffset;
     diagnostics.push({
       severity: DiagnosticSeverity.Warning,
@@ -882,7 +1034,7 @@ function isPrimitiveOrLikelyTypeName(name) {
 
 function buildSemanticTokens(document) {
   const tokens = scanSemanticTokens(document);
-  const symbols = collectSemanticSymbolNames(tokens);
+  const symbols = collectDocumentSemanticSymbols(document, tokens);
   const builder = new SemanticTokensBuilder();
 
   for (const token of tokens) {
@@ -953,13 +1105,13 @@ function modifiersToMask(modifiers) {
   return mask;
 }
 
-function collectSemanticSymbolNames(tokens) {
+function collectSemanticSymbolNames(tokens, seedTypes) {
   const symbols = {
     variables: new Set(),
     parameters: new Set(),
     constants: new Set(),
     functions: new Set(),
-    types: new Set(primitiveTypes),
+    types: new Set(seedTypes || primitiveTypes),
     enumTags: new Set(),
     enumMembers: new Set(),
     structTags: new Set(),
@@ -1034,13 +1186,9 @@ function isKnownTypeName(token, symbols) {
 }
 
 function collectTypedDeclarationNames(tokens, typeIndex, target, symbols) {
-  let index = typeIndex + 1;
+  let index = findTypedNameIndex(tokens, typeIndex + 1);
 
   while (index < tokens.length) {
-    while (index < tokens.length && tokens[index].value === "*") {
-      index++;
-    }
-
     const name = tokens[index];
     if (!name || name.kind !== "identifier") {
       return;
@@ -1073,6 +1221,21 @@ function collectTypedDeclarationNames(tokens, typeIndex, target, symbols) {
   }
 }
 
+function findTypedNameIndex(tokens, startIndex) {
+  let index = startIndex;
+
+  while (index < tokens.length && tokens[index].value === "*") {
+    index++;
+  }
+
+  const name = nextSignificantToken(tokens, index);
+  if (!name || name.kind !== "identifier") {
+    return -1;
+  }
+
+  return name.index;
+}
+
 function collectParameterNames(tokens, openParenIndex, symbols) {
   let depth = 0;
 
@@ -1092,6 +1255,17 @@ function collectParameterNames(tokens, openParenIndex, symbols) {
 
     if (depth === 1 && token.kind === "identifier" && token.value === "set") {
       const nameIndex = findSetNameIndex(tokens, index + 1);
+      if (nameIndex >= 0) {
+        const name = tokens[nameIndex];
+        symbols.parameters.add(name.value);
+        symbols.declarations.add(name.offset);
+        index = nameIndex;
+      }
+      continue;
+    }
+
+    if (depth === 1 && isKnownTypeName(token, symbols)) {
+      const nameIndex = findTypedNameIndex(tokens, token.index + 1);
       if (nameIndex >= 0) {
         const name = tokens[nameIndex];
         symbols.parameters.add(name.value);
@@ -1423,6 +1597,11 @@ function scanSemanticTokens(document) {
     token.index = index;
   });
   return tokens;
+}
+
+function scanTextSemanticTokens(text) {
+  const document = TextDocument.create("n-bootstrap://bundle-part.n", "n", 0, text);
+  return scanSemanticTokens(document);
 }
 
 function addSemanticToken(document, tokens, offset, value, kind) {
