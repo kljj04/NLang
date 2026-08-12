@@ -1,0 +1,46 @@
+<idea-plugin>
+    <id>dev.kljj04.nlang</id>
+    <name>N Language Support</name>
+    <vendor url="https://github.com/kljj04/NLang">kljj04</vendor>
+
+    <description><![CDATA[
+        Language support for N: file type registration, syntax highlighting, and color settings for JetBrains IDEs including CLion.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lang</depends>
+    <depends>com.intellij.modules.clion</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <fileType
+            name="N"
+            language="N"
+            implementationClass="dev.kljj04.nlang.NFileType"
+            fieldName="INSTANCE"
+            extensions="n"/>
+
+        <fileTypeFactory implementation="dev.kljj04.nlang.NFileTypeFactory"/>
+
+        <fileIconProvider
+            implementation="dev.kljj04.nlang.NFileIconProvider"
+            order="first"/>
+
+        <iconProvider
+            implementation="dev.kljj04.nlang.NIconProvider"
+            order="first"/>
+
+        <lang.syntaxHighlighterFactory
+            language="N"
+            implementationClass="dev.kljj04.nlang.NSyntaxHighlighterFactory"/>
+
+        <lang.braceMatcher
+            language="N"
+            implementationClass="dev.kljj04.nlang.NBraceMatcher"/>
+
+        <colorSettingsPage implementation="dev.kljj04.nlang.NColorSettingsPage"/>
+
+        <typedHandler implementation="dev.kljj04.nlang.NTypedHandler"/>
+
+        <backspaceHandler implementation="dev.kljj04.nlang.NBackspaceHandler"/>
+    </extensions>
+</idea-plugin>

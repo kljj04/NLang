@@ -8,6 +8,8 @@
 #include <string.h>
 
 #include <interpreter.h>
+#include <lexer.h>
+#include <parser.h>
 
 typedef enum
 {
@@ -19,7 +21,10 @@ typedef enum
     VALUE_STRING,
     VALUE_FUNCTION,
     VALUE_ARRAY,
-    VALUE_POINTER
+    VALUE_POINTER,
+    VALUE_TYPE_INFO,
+    VALUE_ENUM,
+    VALUE_STRUCT
 } VALUE_TYPE;
 
 typedef struct VALUE
@@ -47,7 +52,35 @@ typedef struct VALUE
             struct VALUE *Slot;
             BOOLEAN       IsConst;
             BOOLEAN       IsPointerDecl;
+            CONST CHAR8  *TypeName;
+            UINT32        TypeNameLen;
         } Pointer;
+        struct
+        {
+            CONST CHAR8 *Name;
+            UINT32       NameLen;
+            AST_NODE    *Definition;
+        } TypeInfo;
+        struct
+        {
+            INT64        Value;
+            CONST CHAR8 *TypeName;
+            UINT32       TypeNameLen;
+            CONST CHAR8 *Name;
+            UINT32       NameLen;
+        } Enum;
+        struct
+        {
+            CONST CHAR8  *TypeName;
+            UINT32        TypeNameLen;
+            CONST CHAR8 **FieldNames;
+            UINT32       *FieldNameLens;
+            CONST CHAR8 **FieldTypeNames;
+            UINT32       *FieldTypeNameLens;
+            BOOLEAN      *FieldIsPointerDecl;
+            struct VALUE *Fields;
+            UINT32        FieldCount;
+        } Struct;
     } As;
 } VALUE;
 
@@ -57,6 +90,8 @@ typedef struct SYMBOL
     UINT32         NameLen;
     BOOLEAN        IsConst;
     BOOLEAN        IsPointerDecl;
+    CONST CHAR8   *TypeName;
+    UINT32         TypeNameLen;
     VALUE          Value;
     struct SYMBOL *Next;
 } SYMBOL;
@@ -69,10 +104,12 @@ typedef struct ENV
 
 typedef struct
 {
-    VALUE   *Slot;
-    BOOLEAN  IsConst;
-    BOOLEAN  IsPointerDecl;
-    TOKEN    Token;
+    VALUE       *Slot;
+    BOOLEAN      IsConst;
+    BOOLEAN      IsPointerDecl;
+    CONST CHAR8 *TypeName;
+    UINT32       TypeNameLen;
+    TOKEN        Token;
 } LVALUE;
 
 typedef enum
@@ -86,15 +123,15 @@ typedef enum
 
 typedef struct
 {
-    ENV         Global;
-    BOOLEAN     HadError;
-    UINT32      LoopDepth;
-    UINT32      FunctionDepth;
-    EXEC_SIGNAL Signal;
-    VALUE       ReturnValue;
+    ENV          Global;
+    BOOLEAN      HadError;
+    UINT32       LoopDepth;
+    UINT32       FunctionDepth;
+    EXEC_SIGNAL  Signal;
+    VALUE        ReturnValue;
     CONST CHAR8 *SourceCode;
-    BOOLEAN     HasStdoutOutput;
-    CHAR8       LastStdoutChar;
+    BOOLEAN      HasStdoutOutput;
+    CHAR8        LastStdoutChar;
 } INTERPRETER;
 
 STATIC VOID InterpreterErrorAt(INTERPRETER *Interpreter, TOKEN Token, CONST CHAR8 *Message);

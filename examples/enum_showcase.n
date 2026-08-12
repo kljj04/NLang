@@ -1,0 +1,33 @@
+type Color = enum {
+    RED,
+    GREEN = 5,
+    BLUE
+};
+
+type Status = enum {
+    OK,
+    WARN,
+    FAIL
+};
+
+set color = BLUE;
+set status = WARN;
+
+print("color: <color>\n");
+print("status: <status>\n");
+
+if (color == BLUE) {
+    print("selected blue\n");
+} else if (color == GREEN) {
+    print("selected green\n");
+} else {
+    print("selected red\n");
+}
+
+print("GREEN numeric value: ");
+print(GREEN);
+print("\n");
+
+if (status != FAIL) {
+    print("status is not fail\n");
+}

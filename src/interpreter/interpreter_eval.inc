@@ -6,13 +6,15 @@ STATIC LVALUE MakeInvalidLValue(VOID)
     return LValue;
 }
 
-STATIC LVALUE MakeLValue(VALUE *Slot, BOOLEAN IsConst, BOOLEAN IsPointerDecl, TOKEN Token)
+STATIC LVALUE MakeLValue(VALUE *Slot, BOOLEAN IsConst, BOOLEAN IsPointerDecl, CONST CHAR8 *TypeName, UINT32 TypeNameLen, TOKEN Token)
 {
     LVALUE LValue;
 
     LValue.Slot    = Slot;
     LValue.IsConst = IsConst;
     LValue.IsPointerDecl = IsPointerDecl;
+    LValue.TypeName = TypeName;
+    LValue.TypeNameLen = TypeNameLen;
     LValue.Token   = Token;
     return LValue;
 }
@@ -24,6 +26,35 @@ STATIC VOID WarnPointerToNonPointer(INTERPRETER *Interpreter, TOKEN Token, LVALU
         InterpreterWarningAt(Interpreter, Token, "assigning pointer value to non-pointer variable");
         InterpreterPointerDeclarationNote(Interpreter, Target.Token);
     }
+}
+
+STATIC LVALUE StructMemberLValue(INTERPRETER *Interpreter, VALUE *StructSlot, BOOLEAN IsConst, TOKEN MemberToken)
+{
+    UINT32 Index;
+
+    if (StructSlot == NULL || StructSlot->Type != VALUE_STRUCT)
+    {
+        InterpreterErrorAt(Interpreter, MemberToken, "member access target is not a struct");
+        return MakeInvalidLValue();
+    }
+
+    for (Index = 0; Index < StructSlot->As.Struct.FieldCount; Index++)
+    {
+        if (StructSlot->As.Struct.FieldNameLens[Index] == MemberToken.ValueLen && strncmp(StructSlot->As.Struct.FieldNames[Index], MemberToken.value, MemberToken.ValueLen) == 0)
+        {
+            return MakeLValue(
+                &StructSlot->As.Struct.Fields[Index],
+                IsConst,
+                StructSlot->As.Struct.FieldIsPointerDecl[Index],
+                StructSlot->As.Struct.FieldTypeNames[Index],
+                StructSlot->As.Struct.FieldTypeNameLens[Index],
+                MemberToken
+            );
+        }
+    }
+
+    InterpreterErrorAt(Interpreter, MemberToken, "unknown struct member");
+    return MakeInvalidLValue();
 }
 
 STATIC LVALUE EvalLValue(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
@@ -41,7 +72,7 @@ STATIC LVALUE EvalLValue(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
             InterpreterErrorAt(Interpreter, Node->Token, "undefined symbol");
             return MakeInvalidLValue();
         }
-        return MakeLValue(&Symbol->Value, Symbol->IsConst, Symbol->IsPointerDecl, Node->Token);
+        return MakeLValue(&Symbol->Value, Symbol->IsConst, Symbol->IsPointerDecl, Symbol->TypeName, Symbol->TypeNameLen, Node->Token);
     }
 
     if (Node->Type == AST_NODE_INDEX)
@@ -81,7 +112,7 @@ STATIC LVALUE EvalLValue(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
             return MakeInvalidLValue();
         }
 
-        return MakeLValue(&Base.Slot->As.Array.Items[Index], Base.IsConst, Base.IsPointerDecl, Node->Token);
+        return MakeLValue(&Base.Slot->As.Array.Items[Index], Base.IsConst, Base.IsPointerDecl, NULL, 0, Node->Token);
     }
 
     if (Node->Type == AST_NODE_UNARY && Node->Token.type == TOKEN_OP_STAR)
@@ -100,41 +131,50 @@ STATIC LVALUE EvalLValue(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
             return MakeInvalidLValue();
         }
 
-        return MakeLValue(Pointer.As.Pointer.Slot, Pointer.As.Pointer.IsConst, Pointer.As.Pointer.IsPointerDecl, Node->Token);
+        return MakeLValue(Pointer.As.Pointer.Slot, Pointer.As.Pointer.IsConst, Pointer.As.Pointer.IsPointerDecl, Pointer.As.Pointer.TypeName, Pointer.As.Pointer.TypeNameLen, Node->Token);
+    }
+
+    if (Node->Type == AST_NODE_MEMBER)
+    {
+        TOKEN MemberToken;
+
+        MemberToken = Node->Right != NULL ? Node->Right->Token : Node->Token;
+        if (Node->Token.type == TOKEN_OP_ARROW)
+        {
+            VALUE Pointer;
+
+            Pointer = EvalExpression(Interpreter, Env, Node->Left);
+            if (Interpreter->HadError)
+            {
+                return MakeInvalidLValue();
+            }
+            if (Pointer.Type != VALUE_POINTER || Pointer.As.Pointer.Slot == NULL)
+            {
+                InterpreterErrorAt(Interpreter, Node->Token, "arrow target is not a pointer");
+                return MakeInvalidLValue();
+            }
+            if (Pointer.As.Pointer.Slot->Type != VALUE_STRUCT)
+            {
+                InterpreterErrorAt(Interpreter, Node->Token, "arrow target is not a pointer to struct");
+                return MakeInvalidLValue();
+            }
+            return StructMemberLValue(Interpreter, Pointer.As.Pointer.Slot, Pointer.As.Pointer.IsConst, MemberToken);
+        }
+        else
+        {
+            LVALUE Base;
+
+            Base = EvalLValue(Interpreter, Env, Node->Left);
+            if (Base.Slot == NULL)
+            {
+                return MakeInvalidLValue();
+            }
+            return StructMemberLValue(Interpreter, Base.Slot, Base.IsConst, MemberToken);
+        }
     }
 
     InterpreterErrorAt(Interpreter, Node->Token, "expression is not assignable");
     return MakeInvalidLValue();
-}
-
-STATIC BOOLEAN IsIdentifierStart(CHAR8 Ch)
-{
-    return isalpha((unsigned char)Ch) || Ch == '_';
-}
-
-STATIC BOOLEAN IsIdentifierPart(CHAR8 Ch)
-{
-    return isalnum((unsigned char)Ch) || Ch == '_';
-}
-
-STATIC BOOLEAN IsInterpolationName(CONST CHAR8 *Text, UINT32 Len)
-{
-    UINT32 Index;
-
-    if (Len == 0 || !IsIdentifierStart(Text[0]))
-    {
-        return FALSE;
-    }
-
-    for (Index = 1; Index < Len; Index++)
-    {
-        if (!IsIdentifierPart(Text[Index]))
-        {
-            return FALSE;
-        }
-    }
-
-    return TRUE;
 }
 
 STATIC CHAR8 DecodeEscape(CHAR8 Ch)
@@ -258,11 +298,165 @@ STATIC VOID PrintRawValue(INTERPRETER *Interpreter, VALUE Value)
         snprintf(Buffer, sizeof(Buffer), "<ptr %p>", (void *)Value.As.Pointer.Slot);
         InterpreterWriteString(Interpreter, Buffer);
         break;
+    case VALUE_TYPE_INFO:
+        InterpreterWriteString(Interpreter, "<type ");
+        InterpreterWriteBytes(Interpreter, Value.As.TypeInfo.Name, Value.As.TypeInfo.NameLen);
+        InterpreterWriteChar(Interpreter, '>');
+        break;
+    case VALUE_ENUM:
+        InterpreterWriteBytes(Interpreter, Value.As.Enum.TypeName, Value.As.Enum.TypeNameLen);
+        InterpreterWriteChar(Interpreter, '.');
+        InterpreterWriteBytes(Interpreter, Value.As.Enum.Name, Value.As.Enum.NameLen);
+        break;
+    case VALUE_STRUCT:
+    {
+        UINT32 Index;
+
+        InterpreterWriteBytes(Interpreter, Value.As.Struct.TypeName, Value.As.Struct.TypeNameLen);
+        InterpreterWriteString(Interpreter, "{ ");
+        for (Index = 0; Index < Value.As.Struct.FieldCount; Index++)
+        {
+            if (Index > 0)
+            {
+                InterpreterWriteString(Interpreter, ", ");
+            }
+            InterpreterWriteBytes(Interpreter, Value.As.Struct.FieldNames[Index], Value.As.Struct.FieldNameLens[Index]);
+            InterpreterWriteString(Interpreter, ": ");
+            PrintRawValue(Interpreter, Value.As.Struct.Fields[Index]);
+        }
+        InterpreterWriteString(Interpreter, " }");
+        break;
+    }
     case VALUE_VOID:
     default:
         InterpreterWriteString(Interpreter, "void");
         break;
     }
+}
+
+STATIC BOOLEAN ValueEnumTypeEquals(VALUE Left, VALUE Right)
+{
+    return Left.As.Enum.TypeNameLen == Right.As.Enum.TypeNameLen && strncmp(Left.As.Enum.TypeName, Right.As.Enum.TypeName, Left.As.Enum.TypeNameLen) == 0;
+}
+
+STATIC BOOLEAN ValueEquals(VALUE Left, VALUE Right)
+{
+    if (Left.Type == VALUE_ENUM && Right.Type == VALUE_ENUM)
+    {
+        return ValueEnumTypeEquals(Left, Right) && Left.As.Enum.Value == Right.As.Enum.Value;
+    }
+
+    if (ValueIsNumeric(Left) && ValueIsNumeric(Right))
+    {
+        return ValueAsFloat(Left) == ValueAsFloat(Right);
+    }
+
+    return FALSE;
+}
+
+STATIC UINT32 FindInterpolationEnd(CONST CHAR8 *Text, UINT32 Len, UINT32 Start)
+{
+    UINT32 Index;
+    UINT32 ParenDepth;
+    UINT32 BracketDepth;
+    UINT32 BraceDepth;
+
+    ParenDepth   = 0;
+    BracketDepth = 0;
+    BraceDepth   = 0;
+
+    for (Index = Start; Index < Len; Index++)
+    {
+        switch (Text[Index])
+        {
+        case '(':
+            ParenDepth++;
+            break;
+        case ')':
+            if (ParenDepth > 0)
+            {
+                ParenDepth--;
+            }
+            break;
+        case '[':
+            BracketDepth++;
+            break;
+        case ']':
+            if (BracketDepth > 0)
+            {
+                BracketDepth--;
+            }
+            break;
+        case '{':
+            BraceDepth++;
+            break;
+        case '}':
+            if (BraceDepth > 0)
+            {
+                BraceDepth--;
+            }
+            break;
+        case '>':
+            if (ParenDepth == 0 && BracketDepth == 0 && BraceDepth == 0)
+            {
+                return Index;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    return Len;
+}
+
+STATIC AST_NODE *ParseInterpolationExpression(INTERPRETER *Interpreter, TOKEN Token, CONST CHAR8 *Text, UINT32 Len, CHAR8 **OutSource)
+{
+    CHAR8    *Source;
+    LEXER     Lexer;
+    PARSER    Parser;
+    AST_NODE *Program;
+    AST_NODE *Stmt;
+    AST_NODE *Call;
+    AST_NODE *Expression;
+
+    Source = (CHAR8 *)malloc((size_t)Len + 9);
+    if (Source == NULL)
+    {
+        InterpreterErrorAt(Interpreter, Token, "out of memory");
+        return NULL;
+    }
+
+    memcpy(Source, "print(", 6);
+    memcpy(Source + 6, Text, Len);
+    memcpy(Source + 6 + Len, ");", 3);
+
+    LexerInit(&Lexer, Source);
+    ParserInit(&Parser, &Lexer);
+    Program = ParserParseProgram(&Parser);
+    if (Program == NULL || Program->ChildCount != 1 || Program->Children[0]->Type != AST_NODE_EXPR_STMT)
+    {
+        free(Source);
+        AstFree(Program);
+        InterpreterErrorAt(Interpreter, Token, "invalid interpolation expression");
+        return NULL;
+    }
+
+    Stmt = Program->Children[0];
+    Call = Stmt->Left;
+    if (Call == NULL || Call->Type != AST_NODE_CALL || Call->ChildCount != 1)
+    {
+        free(Source);
+        AstFree(Program);
+        InterpreterErrorAt(Interpreter, Token, "invalid interpolation expression");
+        return NULL;
+    }
+
+    Expression        = Call->Children[0];
+    Call->Children[0] = NULL;
+    AstFree(Program);
+    *OutSource = Source;
+    return Expression;
 }
 
 STATIC VOID PrintInterpolatedString(INTERPRETER *Interpreter, ENV *Env, TOKEN Token, VALUE Value)
@@ -280,25 +474,36 @@ STATIC VOID PrintInterpolatedString(INTERPRETER *Interpreter, ENV *Env, TOKEN To
             UINT32 End;
 
             End = Index + 1;
-            while (End < Value.As.String.Len && Value.As.String.Data[End] != '>')
-            {
-                End++;
-            }
+            End = FindInterpolationEnd(Value.As.String.Data, Value.As.String.Len, Index + 1);
 
-            if (End < Value.As.String.Len && IsInterpolationName(Value.As.String.Data + Index + 1, End - Index - 1))
+            if (End < Value.As.String.Len)
             {
-                SYMBOL *Symbol;
+                AST_NODE *Expression;
+                CHAR8    *ExpressionSource;
+                VALUE     InterpolatedValue;
 
                 PrintEscapedString(Interpreter, Value.As.String.Data + SegmentStart, Index - SegmentStart);
 
-                Symbol = EnvFind(Env, Value.As.String.Data + Index + 1, End - Index - 1);
-                if (Symbol == NULL)
+                ExpressionSource = NULL;
+                Expression = ParseInterpolationExpression(Interpreter, Token, Value.As.String.Data + Index + 1, End - Index - 1, &ExpressionSource);
+                if (Expression == NULL)
                 {
-                    InterpreterErrorAt(Interpreter, Token, "undefined interpolation symbol");
                     return;
                 }
 
-                PrintRawValue(Interpreter, Symbol->Value);
+                InterpolatedValue = EvalExpression(Interpreter, Env, Expression);
+                if (!Interpreter->HadError)
+                {
+                    PrintRawValue(Interpreter, InterpolatedValue);
+                }
+
+                AstFree(Expression);
+                free(ExpressionSource);
+                if (Interpreter->HadError)
+                {
+                    return;
+                }
+
                 Index        = End + 1;
                 SegmentStart = Index;
                 continue;
@@ -431,8 +636,333 @@ STATIC VALUE EvalBuiltinRead(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
         return ValueVoid();
     }
 
+    if (!CoerceStorageValue(Interpreter, Env, Node->Children[0]->Token, Target.TypeName, Target.TypeNameLen, Target.IsPointerDecl, &Value))
+    {
+        return ValueVoid();
+    }
+
     *Target.Slot = Value;
     return Value;
+}
+
+STATIC BOOLEAN ExpectBuiltinArgCount(INTERPRETER *Interpreter, AST_NODE *Node, UINT32 Count, CONST CHAR8 *Name)
+{
+    CHAR8 Message[128];
+
+    if (Node->ChildCount == Count)
+    {
+        return TRUE;
+    }
+
+    snprintf(Message, sizeof(Message), "%s expects %u argument%s", Name, Count, Count == 1 ? "" : "s");
+    InterpreterErrorAt(Interpreter, Node->Token, Message);
+    return FALSE;
+}
+
+STATIC BOOLEAN ExpectStringValue(INTERPRETER *Interpreter, TOKEN Token, VALUE Value, CONST CHAR8 *Name)
+{
+    CHAR8 Message[128];
+
+    if (Value.Type == VALUE_STRING)
+    {
+        return TRUE;
+    }
+
+    snprintf(Message, sizeof(Message), "%s expects string argument", Name);
+    InterpreterErrorAt(Interpreter, Token, Message);
+    return FALSE;
+}
+
+STATIC CHAR8 *CopyStringValue(INTERPRETER *Interpreter, TOKEN Token, VALUE Value)
+{
+    CHAR8 *Copy;
+
+    Copy = (CHAR8 *)malloc((size_t)Value.As.String.Len + 1);
+    if (Copy == NULL)
+    {
+        InterpreterErrorAt(Interpreter, Token, "out of memory");
+        return NULL;
+    }
+
+    memcpy(Copy, Value.As.String.Data, Value.As.String.Len);
+    Copy[Value.As.String.Len] = 0;
+    return Copy;
+}
+
+STATIC VALUE EvalBuiltinReadFile(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
+{
+    VALUE  PathValue;
+    CHAR8 *Path;
+    FILE  *File;
+    long   FileSize;
+    CHAR8 *Buffer;
+    size_t ReadSize;
+
+    if (!ExpectBuiltinArgCount(Interpreter, Node, 1, "readfile"))
+    {
+        return ValueVoid();
+    }
+
+    PathValue = EvalExpression(Interpreter, Env, Node->Children[0]);
+    if (Interpreter->HadError || !ExpectStringValue(Interpreter, Node->Children[0]->Token, PathValue, "readfile"))
+    {
+        return ValueVoid();
+    }
+
+    Path = CopyStringValue(Interpreter, Node->Children[0]->Token, PathValue);
+    if (Path == NULL)
+    {
+        return ValueVoid();
+    }
+
+    File = fopen(Path, "rb");
+    if (File == NULL)
+    {
+        free(Path);
+        InterpreterErrorAt(Interpreter, Node->Children[0]->Token, "failed to open file");
+        return ValueVoid();
+    }
+
+    if (fseek(File, 0, SEEK_END) != 0)
+    {
+        fclose(File);
+        free(Path);
+        InterpreterErrorAt(Interpreter, Node->Children[0]->Token, "failed to seek file");
+        return ValueVoid();
+    }
+
+    FileSize = ftell(File);
+    if (FileSize < 0)
+    {
+        fclose(File);
+        free(Path);
+        InterpreterErrorAt(Interpreter, Node->Children[0]->Token, "failed to get file size");
+        return ValueVoid();
+    }
+
+    if (fseek(File, 0, SEEK_SET) != 0)
+    {
+        fclose(File);
+        free(Path);
+        InterpreterErrorAt(Interpreter, Node->Children[0]->Token, "failed to rewind file");
+        return ValueVoid();
+    }
+
+    Buffer = (CHAR8 *)malloc((size_t)FileSize + 1);
+    if (Buffer == NULL)
+    {
+        fclose(File);
+        free(Path);
+        InterpreterErrorAt(Interpreter, Node->Token, "out of memory");
+        return ValueVoid();
+    }
+
+    ReadSize = fread(Buffer, 1, (size_t)FileSize, File);
+    fclose(File);
+    free(Path);
+    if (ReadSize != (size_t)FileSize)
+    {
+        free(Buffer);
+        InterpreterErrorAt(Interpreter, Node->Token, "failed to read file");
+        return ValueVoid();
+    }
+
+    Buffer[FileSize] = 0;
+    return ValueString(Buffer, (UINT32)FileSize);
+}
+
+STATIC VALUE EvalBuiltinWriteLikeFile(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node, CONST CHAR8 *Name, CONST CHAR8 *Mode)
+{
+    VALUE  PathValue;
+    VALUE  DataValue;
+    CHAR8 *Path;
+    FILE  *File;
+    size_t Written;
+
+    if (!ExpectBuiltinArgCount(Interpreter, Node, 2, Name))
+    {
+        return ValueVoid();
+    }
+
+    PathValue = EvalExpression(Interpreter, Env, Node->Children[0]);
+    if (Interpreter->HadError || !ExpectStringValue(Interpreter, Node->Children[0]->Token, PathValue, Name))
+    {
+        return ValueVoid();
+    }
+
+    DataValue = EvalExpression(Interpreter, Env, Node->Children[1]);
+    if (Interpreter->HadError || !ExpectStringValue(Interpreter, Node->Children[1]->Token, DataValue, Name))
+    {
+        return ValueVoid();
+    }
+
+    Path = CopyStringValue(Interpreter, Node->Children[0]->Token, PathValue);
+    if (Path == NULL)
+    {
+        return ValueVoid();
+    }
+
+    File = fopen(Path, Mode);
+    free(Path);
+    if (File == NULL)
+    {
+        InterpreterErrorAt(Interpreter, Node->Children[0]->Token, "failed to open file");
+        return ValueBool(FALSE);
+    }
+
+    Written = fwrite(DataValue.As.String.Data, 1, DataValue.As.String.Len, File);
+    fclose(File);
+    if (Written != DataValue.As.String.Len)
+    {
+        InterpreterErrorAt(Interpreter, Node->Children[1]->Token, "failed to write file");
+        return ValueBool(FALSE);
+    }
+
+    return ValueBool(TRUE);
+}
+
+STATIC VALUE EvalBuiltinExists(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
+{
+    VALUE  PathValue;
+    CHAR8 *Path;
+    FILE  *File;
+
+    if (!ExpectBuiltinArgCount(Interpreter, Node, 1, "exists"))
+    {
+        return ValueVoid();
+    }
+
+    PathValue = EvalExpression(Interpreter, Env, Node->Children[0]);
+    if (Interpreter->HadError || !ExpectStringValue(Interpreter, Node->Children[0]->Token, PathValue, "exists"))
+    {
+        return ValueVoid();
+    }
+
+    Path = CopyStringValue(Interpreter, Node->Children[0]->Token, PathValue);
+    if (Path == NULL)
+    {
+        return ValueVoid();
+    }
+
+    File = fopen(Path, "rb");
+    free(Path);
+    if (File == NULL)
+    {
+        return ValueBool(FALSE);
+    }
+
+    fclose(File);
+    return ValueBool(TRUE);
+}
+
+STATIC VALUE EvalBuiltinLen(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
+{
+    VALUE Value;
+
+    if (!ExpectBuiltinArgCount(Interpreter, Node, 1, "len"))
+    {
+        return ValueVoid();
+    }
+
+    Value = EvalExpression(Interpreter, Env, Node->Children[0]);
+    if (Interpreter->HadError)
+    {
+        return ValueVoid();
+    }
+
+    if (Value.Type == VALUE_STRING)
+    {
+        return ValueInt(Value.As.String.Len);
+    }
+    if (Value.Type == VALUE_ARRAY)
+    {
+        return ValueInt(Value.As.Array.Len);
+    }
+
+    InterpreterErrorAt(Interpreter, Node->Children[0]->Token, "len expects string or array argument");
+    return ValueVoid();
+}
+
+STATIC VALUE EvalBuiltinCharAt(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
+{
+    VALUE StringValue;
+    VALUE IndexValue;
+    INT64 Index;
+
+    if (!ExpectBuiltinArgCount(Interpreter, Node, 2, "charat"))
+    {
+        return ValueVoid();
+    }
+
+    StringValue = EvalExpression(Interpreter, Env, Node->Children[0]);
+    if (Interpreter->HadError || !ExpectStringValue(Interpreter, Node->Children[0]->Token, StringValue, "charat"))
+    {
+        return ValueVoid();
+    }
+
+    IndexValue = EvalExpression(Interpreter, Env, Node->Children[1]);
+    if (Interpreter->HadError || !ValueIsNumeric(IndexValue))
+    {
+        InterpreterErrorAt(Interpreter, Node->Children[1]->Token, "charat index must be numeric");
+        return ValueVoid();
+    }
+
+    Index = ValueAsInt(IndexValue);
+    if (Index < 0 || (UINT64)Index >= StringValue.As.String.Len)
+    {
+        InterpreterErrorAt(Interpreter, Node->Children[1]->Token, "charat index out of bounds");
+        return ValueVoid();
+    }
+
+    return ValueChar(StringValue.As.String.Data[Index]);
+}
+
+STATIC VALUE EvalBuiltinSubstr(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
+{
+    VALUE  StringValue;
+    VALUE  StartValue;
+    VALUE  CountValue;
+    INT64  Start;
+    INT64  Count;
+    CHAR8 *Copy;
+
+    if (!ExpectBuiltinArgCount(Interpreter, Node, 3, "substr"))
+    {
+        return ValueVoid();
+    }
+
+    StringValue = EvalExpression(Interpreter, Env, Node->Children[0]);
+    if (Interpreter->HadError || !ExpectStringValue(Interpreter, Node->Children[0]->Token, StringValue, "substr"))
+    {
+        return ValueVoid();
+    }
+
+    StartValue = EvalExpression(Interpreter, Env, Node->Children[1]);
+    CountValue = EvalExpression(Interpreter, Env, Node->Children[2]);
+    if (Interpreter->HadError || !ValueIsNumeric(StartValue) || !ValueIsNumeric(CountValue))
+    {
+        InterpreterErrorAt(Interpreter, Node->Token, "substr start and count must be numeric");
+        return ValueVoid();
+    }
+
+    Start = ValueAsInt(StartValue);
+    Count = ValueAsInt(CountValue);
+    if (Start < 0 || Count < 0 || (UINT64)Start > StringValue.As.String.Len || (UINT64)(Start + Count) > StringValue.As.String.Len)
+    {
+        InterpreterErrorAt(Interpreter, Node->Token, "substr range out of bounds");
+        return ValueVoid();
+    }
+
+    Copy = (CHAR8 *)malloc((size_t)Count + 1);
+    if (Copy == NULL)
+    {
+        InterpreterErrorAt(Interpreter, Node->Token, "out of memory");
+        return ValueVoid();
+    }
+
+    memcpy(Copy, StringValue.As.String.Data + Start, (size_t)Count);
+    Copy[Count] = 0;
+    return ValueString(Copy, (UINT32)Count);
 }
 
 STATIC VALUE EvalUserFunction(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Call, VALUE FunctionValue)
@@ -461,21 +991,36 @@ STATIC VALUE EvalUserFunction(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Call
 
     for (Index = 0; Index < Call->ChildCount && !Interpreter->HadError; Index++)
     {
+        AST_NODE *Param;
         VALUE Argument;
+        BOOLEAN HasDeclaredType;
+        TOKEN DeclaredType;
 
+        Param = Function->Children[Index];
         Argument = EvalExpression(Interpreter, Env, Call->Children[Index]);
         if (Interpreter->HadError)
         {
             break;
         }
 
-        if (Argument.Type == VALUE_POINTER && (Function->Children[Index]->Flags & AST_NODE_FLAG_POINTER_DECL) == 0)
+        if (Argument.Type == VALUE_POINTER && (Param->Flags & AST_NODE_FLAG_POINTER_DECL) == 0)
         {
-            InterpreterWarningAt(Interpreter, Function->Children[Index]->Token, "passing pointer value to non-pointer parameter");
-            InterpreterPointerDeclarationNote(Interpreter, Function->Children[Index]->Token);
+            InterpreterWarningAt(Interpreter, Param->Token, "passing pointer value to non-pointer parameter");
+            InterpreterPointerDeclarationNote(Interpreter, Param->Token);
         }
 
-        EnvDefine(Interpreter, &CallEnv, Function->Children[Index]->Token, Argument, FALSE, (Function->Children[Index]->Flags & AST_NODE_FLAG_POINTER_DECL) != 0);
+        memset(&DeclaredType, 0, sizeof(DeclaredType));
+        HasDeclaredType = Param->Left != NULL && Param->Left->Type == AST_NODE_IDENTIFIER && !TokenEquals(&Param->Left->Token, "set");
+        if (HasDeclaredType)
+        {
+            DeclaredType = Param->Left->Token;
+            if (!CoerceStorageValue(Interpreter, Env, Call->Children[Index]->Token, DeclaredType.value, DeclaredType.ValueLen, (Param->Flags & AST_NODE_FLAG_POINTER_DECL) != 0, &Argument))
+            {
+                break;
+            }
+        }
+
+        EnvDefineTyped(Interpreter, &CallEnv, Param->Token, Argument, FALSE, (Param->Flags & AST_NODE_FLAG_POINTER_DECL) != 0, HasDeclaredType ? DeclaredType.value : NULL, HasDeclaredType ? DeclaredType.ValueLen : 0);
     }
 
     if (Interpreter->HadError)
@@ -516,6 +1061,34 @@ STATIC VALUE EvalCall(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
         if (TokenEquals(&Node->Left->Token, "read"))
         {
             return EvalBuiltinRead(Interpreter, Env, Node);
+        }
+        if (TokenEquals(&Node->Left->Token, "readfile"))
+        {
+            return EvalBuiltinReadFile(Interpreter, Env, Node);
+        }
+        if (TokenEquals(&Node->Left->Token, "writefile"))
+        {
+            return EvalBuiltinWriteLikeFile(Interpreter, Env, Node, "writefile", "wb");
+        }
+        if (TokenEquals(&Node->Left->Token, "appendfile"))
+        {
+            return EvalBuiltinWriteLikeFile(Interpreter, Env, Node, "appendfile", "ab");
+        }
+        if (TokenEquals(&Node->Left->Token, "exists"))
+        {
+            return EvalBuiltinExists(Interpreter, Env, Node);
+        }
+        if (TokenEquals(&Node->Left->Token, "len"))
+        {
+            return EvalBuiltinLen(Interpreter, Env, Node);
+        }
+        if (TokenEquals(&Node->Left->Token, "charat"))
+        {
+            return EvalBuiltinCharAt(Interpreter, Env, Node);
+        }
+        if (TokenEquals(&Node->Left->Token, "substr"))
+        {
+            return EvalBuiltinSubstr(Interpreter, Env, Node);
         }
 
         Symbol = EnvFind(Env, Node->Left->Token.value, Node->Left->Token.ValueLen);
@@ -650,7 +1223,7 @@ STATIC VALUE EvalUnary(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
             return ValueVoid();
         }
 
-        return ValuePointer(Target.Slot, Target.IsConst, Target.IsPointerDecl);
+        return ValuePointer(Target.Slot, Target.IsConst, Target.IsPointerDecl, Target.TypeName, Target.TypeNameLen);
     }
 
     Right = EvalExpression(Interpreter, Env, Node->Left);
@@ -711,6 +1284,8 @@ STATIC VALUE EvalBinary(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
         LVALUE LeftValue  = EvalLValue(Interpreter, Env, Node->Left);
         LVALUE RightValue = EvalLValue(Interpreter, Env, Node->Right);
         VALUE  Temp;
+        VALUE  NewLeft;
+        VALUE  NewRight;
 
         if (LeftValue.Slot == NULL || RightValue.Slot == NULL)
         {
@@ -723,9 +1298,16 @@ STATIC VALUE EvalBinary(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
             return ValueVoid();
         }
 
-        Temp             = *LeftValue.Slot;
-        *LeftValue.Slot  = *RightValue.Slot;
-        *RightValue.Slot = Temp;
+        Temp     = *LeftValue.Slot;
+        NewLeft  = *RightValue.Slot;
+        NewRight = Temp;
+        if (!CoerceStorageValue(Interpreter, Env, Node->Token, LeftValue.TypeName, LeftValue.TypeNameLen, LeftValue.IsPointerDecl, &NewLeft) || !CoerceStorageValue(Interpreter, Env, Node->Token, RightValue.TypeName, RightValue.TypeNameLen, RightValue.IsPointerDecl, &NewRight))
+        {
+            return ValueVoid();
+        }
+
+        *LeftValue.Slot  = NewLeft;
+        *RightValue.Slot = NewRight;
         return ValueVoid();
     }
 
@@ -758,9 +1340,9 @@ STATIC VALUE EvalBinary(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
         }
         return ValueInt(ValueAsInt(Left) % ValueAsInt(Right));
     case TOKEN_OP_EQ:
-        return ValueBool(ValueAsFloat(Left) == ValueAsFloat(Right));
+        return ValueBool(ValueEquals(Left, Right));
     case TOKEN_OP_NEQ:
-        return ValueBool(ValueAsFloat(Left) != ValueAsFloat(Right));
+        return ValueBool(!ValueEquals(Left, Right));
     case TOKEN_OP_LT:
         return ValueBool(ValueAsFloat(Left) < ValueAsFloat(Right));
     case TOKEN_OP_GT:
@@ -825,6 +1407,11 @@ STATIC VALUE EvalAssign(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
     }
 
     WarnPointerToNonPointer(Interpreter, Target.Token, Target, Value);
+    if (!CoerceStorageValue(Interpreter, Env, Node->Token, Target.TypeName, Target.TypeNameLen, Target.IsPointerDecl, &Value))
+    {
+        return ValueVoid();
+    }
+
     *Target.Slot = Value;
     return Value;
 }
@@ -849,11 +1436,21 @@ STATIC VALUE EvalPostfix(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
     OldValue = *Target.Slot;
     if (Node->Token.type == TOKEN_OP_INCREMENT)
     {
-        *Target.Slot = OldValue.Type == VALUE_FLOAT ? ValueFloat(ValueAsFloat(OldValue) + 1.0) : ValueInt(ValueAsInt(OldValue) + 1);
+        VALUE NewValue = OldValue.Type == VALUE_FLOAT ? ValueFloat(ValueAsFloat(OldValue) + 1.0) : ValueInt(ValueAsInt(OldValue) + 1);
+        if (!CoerceStorageValue(Interpreter, Env, Node->Token, Target.TypeName, Target.TypeNameLen, Target.IsPointerDecl, &NewValue))
+        {
+            return ValueVoid();
+        }
+        *Target.Slot = NewValue;
     }
     else
     {
-        *Target.Slot = OldValue.Type == VALUE_FLOAT ? ValueFloat(ValueAsFloat(OldValue) - 1.0) : ValueInt(ValueAsInt(OldValue) - 1);
+        VALUE NewValue = OldValue.Type == VALUE_FLOAT ? ValueFloat(ValueAsFloat(OldValue) - 1.0) : ValueInt(ValueAsInt(OldValue) - 1);
+        if (!CoerceStorageValue(Interpreter, Env, Node->Token, Target.TypeName, Target.TypeNameLen, Target.IsPointerDecl, &NewValue))
+        {
+            return ValueVoid();
+        }
+        *Target.Slot = NewValue;
     }
 
     return OldValue;
@@ -897,6 +1494,7 @@ STATIC VALUE EvalExpression(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
     case AST_NODE_CALL:
         return EvalCall(Interpreter, Env, Node);
     case AST_NODE_INDEX:
+    case AST_NODE_MEMBER:
     {
         LVALUE Value = EvalLValue(Interpreter, Env, Node);
         return Value.Slot == NULL ? ValueVoid() : *Value.Slot;

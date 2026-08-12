@@ -1,0 +1,219 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "N",
+  "scopeName": "source.n",
+  "fileTypes": [
+    "n"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#chars"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#builtins"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#functions"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.n",
+          "begin": "//",
+          "end": "$"
+        },
+        {
+          "name": "comment.block.n",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.n",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.n",
+              "match": "\\\\(?:[ntrbav\\\\\"']|0)"
+            },
+            {
+              "name": "meta.interpolation.n",
+              "begin": "<",
+              "beginCaptures": {
+                "0": {
+                  "name": "storage.type.n"
+                }
+              },
+              "end": ">",
+              "endCaptures": {
+                "0": {
+                  "name": "storage.type.n"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "chars": {
+      "patterns": [
+        {
+          "name": "string.quoted.single.n",
+          "match": "'(?:\\\\(?:[ntrbav\\\\\"']|0)|[^\\\\'])'"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.n",
+          "match": "\\b\\d+\\.\\d+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.n",
+          "match": "\\b\\d+\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "storage.type.n",
+          "match": "\\b(?:set|const|type|enum|struct)\\b"
+        },
+        {
+          "name": "keyword.control.n",
+          "match": "\\b(?:if|else|loop|stop|resume|return|quit)\\b"
+        },
+        {
+          "name": "constant.language.boolean.n",
+          "match": "\\b(?:TRUE|FALSE)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.n",
+          "match": "\\b(?:print|read)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.n",
+          "match": "\\b(?:int|integer|float|double|char|string|bool|boolean)\\b"
+        },
+        {
+          "match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.n"
+            },
+            "2": {
+              "name": "entity.name.type.n"
+            }
+          }
+        },
+        {
+          "match": "\\b(enum|struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.n"
+            },
+            "2": {
+              "name": "entity.name.type.n"
+            }
+          }
+        },
+        {
+          "match": "(\\})\\s*([A-Za-z_][A-Za-z0-9_]*)(?=\\s*;)",
+          "captures": {
+            "2": {
+              "name": "entity.name.type.n"
+            }
+          }
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "match": "\\b(set)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "storage.type.n"
+            },
+            "2": {
+              "name": "entity.name.function.definition.n"
+            }
+          }
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.other.enum.n",
+          "match": "\\b[A-Z][A-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.special.n",
+          "match": "<=>|~&|~\\||<<<|>>>"
+        },
+        {
+          "name": "keyword.operator.comparison.n",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.assignment.n",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.logical.n",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.bitwise.n",
+          "match": "<<|>>|&|\\||\\^|~"
+        },
+        {
+          "name": "keyword.operator.arithmetic.n",
+          "match": "\\+\\+|--|\\+|-|\\*|/|%"
+        }
+      ]
+    }
+  }
+}

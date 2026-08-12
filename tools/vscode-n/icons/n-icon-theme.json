@@ -1,0 +1,13 @@
+{
+  "iconDefinitions": {
+    "_n_file": {
+      "iconPath": "./n.svg"
+    }
+  },
+  "fileExtensions": {
+    "n": "_n_file"
+  },
+  "languageIds": {
+    "n": "_n_file"
+  }
+}

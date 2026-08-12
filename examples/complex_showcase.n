@@ -1,0 +1,120 @@
+const SIZE = 16;
+
+type SearchState = enum {
+    NOT_FOUND,
+    FOUND
+};
+
+set printArray(set arr[], set size) {
+    print("[");
+    loop(set i, size, 1) {
+        if (i > 0) {
+            print(", ");
+        }
+        print(arr[i]);
+    }
+    print("]\n");
+}
+
+set partition(set arr[], set low, set high) {
+    set pivot = arr[high];
+    set i = low - 1;
+    set j = low;
+
+    loop (j < high) {
+        if (arr[j] <= pivot) {
+            i++;
+            arr[i] <=> arr[j];
+        }
+        j++;
+    }
+
+    arr[i + 1] <=> arr[high];
+    return i + 1;
+}
+
+set quickSort(set arr[], set low, set high) {
+    if (low < high) {
+        set pivotIndex = partition(arr, low, high);
+        quickSort(arr, low, pivotIndex - 1);
+        quickSort(arr, pivotIndex + 1, high);
+    }
+}
+
+set binarySearch(set arr[], set size, set target) {
+    set left = 0;
+    set right = size - 1;
+
+    loop (left <= right) {
+        set mid = (left + right) >> 1;
+
+        if (arr[mid] == target) {
+            return mid;
+        } else if (arr[mid] < target) {
+            left = mid + 1;
+        } else {
+            right = mid - 1;
+        }
+    }
+
+    return -1;
+}
+
+set checksum(set arr[], set size) {
+    set hash = 0;
+
+    loop(set i, size, 1) {
+        hash = hash ^ (arr[i] <<< (i % 5));
+        hash = hash + (arr[i] ~& i);
+    }
+
+    return hash;
+}
+
+set factorial(set n) {
+    if (n <= 1) {
+        return 1;
+    }
+
+    return n * factorial(n - 1);
+}
+
+set bumpTwice(set *value) {
+    *value = *value + 2;
+}
+
+set values = [42, 7, 13, 99, 5, 0, 18, 64, 23, 8, 31, 2, 77, 11, 50, 3];
+
+print("N complex showcase\n");
+print("before sort: ");
+printArray(values, SIZE);
+
+quickSort(values, 0, SIZE - 1);
+
+print("after sort:  ");
+printArray(values, SIZE);
+
+set target = 23;
+set index = binarySearch(values, SIZE, target);
+set state = NOT_FOUND;
+
+if (index >= 0) {
+    state = FOUND;
+    print("found <target> at index <index>\n");
+} else if (target < values[0]) {
+    print("target is smaller than every value\n");
+} else {
+    print("target not found\n");
+}
+
+set fact = factorial(6);
+set hash = checksum(values, SIZE);
+set counter = 40;
+set *counterPtr = &counter;
+
+bumpTwice(counterPtr);
+
+print("factorial(6): <fact>\n");
+print("checksum: <hash>\n");
+print("search state: <state>\n");
+print("pointer bump: <counter>\n");

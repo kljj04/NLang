@@ -1,0 +1,139 @@
+{
+  "set variable": {
+    "prefix": "set",
+    "body": [
+      "set ${1:name} = ${2:0};"
+    ],
+    "description": "Declare a mutable variable"
+  },
+  "const value": {
+    "prefix": "const",
+    "body": [
+      "const ${1:NAME} = ${2:0};"
+    ],
+    "description": "Declare an immutable value"
+  },
+  "function": {
+    "prefix": "fn",
+    "body": [
+      "set ${1:name}(${2:set arg}) {",
+      "    ${0}",
+      "}"
+    ],
+    "description": "Declare a function with set"
+  },
+  "if": {
+    "prefix": "if",
+    "body": [
+      "if (${1:condition}) {",
+      "    ${0}",
+      "}"
+    ],
+    "description": "If block"
+  },
+  "else if": {
+    "prefix": "elif",
+    "body": [
+      "else if (${1:condition}) {",
+      "    ${0}",
+      "}"
+    ],
+    "description": "Else-if block"
+  },
+  "counter loop": {
+    "prefix": "loopc",
+    "body": [
+      "loop(set ${1:i}, ${2:count}, ${3:1}) {",
+      "    ${0}",
+      "}"
+    ],
+    "description": "Counter loop"
+  },
+  "condition loop": {
+    "prefix": "loop",
+    "body": [
+      "loop (${1:condition}) {",
+      "    ${0}",
+      "}"
+    ],
+    "description": "Condition loop"
+  },
+  "enum type": {
+    "prefix": "typeenum",
+    "body": [
+      "type ${1:Name} = enum {",
+      "    ${2:ITEM}",
+      "};"
+    ],
+    "description": "Register an enum as a type"
+  },
+  "enum": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Name} {",
+      "    ${2:ITEM}",
+      "};"
+    ],
+    "description": "Declare an enum"
+  },
+  "struct type": {
+    "prefix": "typestruct",
+    "body": [
+      "type ${1:Name} = struct {",
+      "    ${2:int field};",
+      "};"
+    ],
+    "description": "Register a struct as a type"
+  },
+  "struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "    ${2:int field};",
+      "};"
+    ],
+    "description": "Declare a struct"
+  },
+  "print": {
+    "prefix": "print",
+    "body": [
+      "print(${1:value});"
+    ],
+    "description": "Print without an automatic newline"
+  },
+  "read": {
+    "prefix": "read",
+    "body": [
+      "read(${1:name});"
+    ],
+    "description": "Read stdin into a variable"
+  },
+  "readfile": {
+    "prefix": "readfile",
+    "body": [
+      "set ${1:data} = readfile(\"${2:path}\");"
+    ],
+    "description": "Read a file into a string"
+  },
+  "writefile": {
+    "prefix": "writefile",
+    "body": [
+      "writefile(\"${1:path}\", ${2:data});"
+    ],
+    "description": "Write a string to a file"
+  },
+  "substring": {
+    "prefix": "substr",
+    "body": [
+      "substr(${1:text}, ${2:start}, ${3:count})"
+    ],
+    "description": "Return a string slice"
+  },
+  "pointer": {
+    "prefix": "ptr",
+    "body": [
+      "set *${1:p} = &${2:value};"
+    ],
+    "description": "Declare a pointer"
+  }
+}

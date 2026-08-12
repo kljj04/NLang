@@ -1,0 +1,15 @@
+set i = 0;
+set sum = 0;
+
+loop (i < 5) {
+    sum = sum + i;
+    i++;
+}
+
+if (sum == 10) {
+    print("native compiler OK: ");
+    print(sum);
+    print("\n");
+} else {
+    print("native compiler failed\n");
+}

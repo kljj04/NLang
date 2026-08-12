@@ -15,11 +15,15 @@ The project currently focuses on the interpreter and language front end. Token d
 ## Features
 
 - Lexer, parser, AST, and interpreter written in C
+- Native compiler backend that emits x86_64 assembly
 - Mutable variables with `set` and immutable values with `const`
 - Default variable initialization to `0`
-- Integers, floats, strings, chars, booleans, arrays, functions, and pointers
-- `if` / `else`, `loop`, `stop`, `resume`, `quit`, and `return`
+- Integers, floats, strings, chars, booleans, arrays, functions, structs, and pointers
+- `if`, `else if`, `else`, `loop`, `stop`, `resume`, `quit`, and `return`
+- `type` declarations, enum types, and struct types
 - Built-in `print(...)` and `read(...)`
+- File I/O with `readfile(...)`, `writefile(...)`, `appendfile(...)`, and `exists(...)`
+- Bootstrap string helpers: `len(...)`, `charat(...)`, and `substr(...)`
 - String interpolation with `<name>`
 - Array indexing and array literals
 - Pointer declaration, address-of, and dereference syntax
@@ -84,6 +88,24 @@ If the `nlang` alias is not loaded yet, use the binary directly:
 ./NLang/interpreter/nlang test.n
 ```
 
+Compile a program to a native executable:
+
+```sh
+nlang test.n -o test
+nlang test.n -o test.exe
+nlang test.n -o test --target linux
+nlang test.n -o test.exe --target windows
+```
+
+On Linux, output names without `.exe` default to ELF. Output names ending in `.exe` default to Windows PE.
+
+Emit assembly only:
+
+```sh
+nlang test.n --emit-asm -o test.s
+```
+
+
 ## Example
 
 ```nlang
@@ -120,6 +142,36 @@ set *p = &a;
 print("a: <a>");
 ```
 
+Enum types:
+
+```nlang
+type Color = enum {
+    RED,
+    GREEN = 5,
+    BLUE
+};
+
+set color = BLUE;
+print(color); // Color.BLUE
+```
+
+Struct types:
+
+```nlang
+type Point = struct {
+    int x;
+    int y;
+};
+
+Point p;
+p.x = 10;
+p.y = 32;
+
+Point *pp = &p;
+pp->x = 110;
+print(p); // Point{ x: 110, y: 32 }
+```
+
 ## Syntax Notes
 
 Variables:
@@ -152,6 +204,38 @@ Strings support escapes such as `\n`, `\t`, `\b`, `\a`, `\v`, `\r`, and `\\`.
 
 For the full language notes, see [syntax.md](syntax.md).
 
+## VSCode Extension
+
+Syntax highlighting and basic LSP support live in [tools/vscode-n](tools/vscode-n).
+
+```sh
+cd tools/vscode-n
+npm install
+npm run check
+npm run package
+```
+
+The packaged extension is written to:
+
+```text
+tools/vscode-n/n-language-support-0.1.3.vsix
+```
+
+## JetBrains Extension
+
+CLion and JetBrains IDE syntax highlighting lives in [tools/jetbrains-n](tools/jetbrains-n).
+
+```sh
+cd tools/jetbrains-n
+gradle buildPlugin
+```
+
+The plugin zip is written under:
+
+```text
+tools/jetbrains-n/build/distributions/
+```
+
 ## Project Layout
 
 ```text
@@ -167,6 +251,8 @@ assets/
   n.svg                    icon
   logo.svg                 README wordmark
   namuwiki-logo.svg        representative logo
+tools/vscode-n/            VSCode language extension
+tools/jetbrains-n/         CLion and JetBrains language extension
 ```
 
 ## Status

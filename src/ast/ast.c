@@ -49,6 +49,16 @@ STATIC CONST CHAR8 *AstNodeTypeName(AST_NODE_TYPE Type)
         return "Resume";
     case AST_NODE_QUIT:
         return "Quit";
+    case AST_NODE_TYPE_DECL:
+        return "TypeDecl";
+    case AST_NODE_ENUM:
+        return "Enum";
+    case AST_NODE_ENUM_MEMBER:
+        return "EnumMember";
+    case AST_NODE_STRUCT:
+        return "Struct";
+    case AST_NODE_FIELD:
+        return "Field";
     case AST_NODE_EXPR_STMT:
         return "ExprStmt";
     case AST_NODE_BINARY:
@@ -61,6 +71,8 @@ STATIC CONST CHAR8 *AstNodeTypeName(AST_NODE_TYPE Type)
         return "Call";
     case AST_NODE_INDEX:
         return "Index";
+    case AST_NODE_MEMBER:
+        return "Member";
     case AST_NODE_ARRAY:
         return "Array";
     default:

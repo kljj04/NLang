@@ -1,0 +1,6 @@
+.gitignore
+.vscodeignore
+.vscode-test/**
+*.vsix*
+npm-debug.log*
+package-lock.json

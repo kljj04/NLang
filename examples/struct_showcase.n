@@ -1,0 +1,20 @@
+type Point = struct {
+    int x;
+    int y;
+    string name;
+};
+
+Point p;
+p.x = 10;
+p.y = 32;
+p.name = "origin-ish";
+
+print("point: <p>\n");
+print("sum: ");
+print(p.x + p.y);
+print("\n");
+
+Point *pp = &p;
+pp->x = pp->x + 100;
+
+print("after pointer bump: <p>\n");

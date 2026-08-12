@@ -15,6 +15,7 @@ typedef struct
     TOKEN   PeekToken;
     BOOLEAN HadError;
     BOOLEAN PanicMode;
+    struct PARSER_TYPE_NAME *TypeNames;
 } PARSER;
 
 VOID      ParserInit(PARSER *Parser, LEXER *Lexer);

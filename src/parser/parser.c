@@ -3,8 +3,17 @@
 // Copyright (C) 2026 NLang Developer kljj04
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include <parser.h>
+
+typedef struct PARSER_TYPE_NAME
+{
+    CONST CHAR8             *Name;
+    UINT32                   NameLen;
+    struct PARSER_TYPE_NAME *Next;
+} PARSER_TYPE_NAME;
 
 STATIC VOID ParserNextToken(PARSER *Parser)
 {
@@ -15,6 +24,81 @@ STATIC VOID ParserNextToken(PARSER *Parser)
 STATIC BOOLEAN ParserCurrentIs(CONST PARSER *Parser, TOKEN_TYPES Type) { return Parser->CurrentToken.type == Type; }
 
 STATIC BOOLEAN ParserPeekIs(CONST PARSER *Parser, TOKEN_TYPES Type) { return Parser->PeekToken.type == Type; }
+
+STATIC BOOLEAN ParserTokenEquals(TOKEN Token, CONST CHAR8 *Text)
+{
+    UINT32 Len;
+
+    Len = (UINT32)strlen(Text);
+    return Token.ValueLen == Len && Token.value != NULL && strncmp(Token.value, Text, Len) == 0;
+}
+
+STATIC BOOLEAN ParserTokenIsBuiltinTypeName(TOKEN Token) { return ParserTokenEquals(Token, "int") || ParserTokenEquals(Token, "integer") || ParserTokenEquals(Token, "float") || ParserTokenEquals(Token, "double") || ParserTokenEquals(Token, "char") || ParserTokenEquals(Token, "string") || ParserTokenEquals(Token, "bool") || ParserTokenEquals(Token, "boolean"); }
+
+STATIC BOOLEAN ParserIsKnownTypeName(CONST PARSER *Parser, TOKEN Token)
+{
+    PARSER_TYPE_NAME *TypeName;
+
+    if (Token.type != TOKEN_IDENTIFIER)
+    {
+        return FALSE;
+    }
+
+    if (ParserTokenIsBuiltinTypeName(Token))
+    {
+        return TRUE;
+    }
+
+    TypeName = (PARSER_TYPE_NAME *)Parser->TypeNames;
+    while (TypeName != NULL)
+    {
+        if (TypeName->NameLen == Token.ValueLen && Token.value != NULL && strncmp(TypeName->Name, Token.value, Token.ValueLen) == 0)
+        {
+            return TRUE;
+        }
+        TypeName = TypeName->Next;
+    }
+
+    return FALSE;
+}
+
+STATIC VOID ParserRegisterTypeName(PARSER *Parser, TOKEN Token)
+{
+    PARSER_TYPE_NAME *TypeName;
+
+    if (ParserIsKnownTypeName(Parser, Token))
+    {
+        return;
+    }
+
+    TypeName = (PARSER_TYPE_NAME *)calloc(1, sizeof(PARSER_TYPE_NAME));
+    if (TypeName == NULL)
+    {
+        Parser->HadError = TRUE;
+        return;
+    }
+
+    TypeName->Name    = Token.value;
+    TypeName->NameLen = Token.ValueLen;
+    TypeName->Next    = (PARSER_TYPE_NAME *)Parser->TypeNames;
+    Parser->TypeNames = (struct PARSER_TYPE_NAME *)TypeName;
+}
+
+STATIC VOID ParserFreeTypeNames(PARSER *Parser)
+{
+    PARSER_TYPE_NAME *TypeName;
+    PARSER_TYPE_NAME *Next;
+
+    TypeName = (PARSER_TYPE_NAME *)Parser->TypeNames;
+    while (TypeName != NULL)
+    {
+        Next = TypeName->Next;
+        free(TypeName);
+        TypeName = Next;
+    }
+
+    Parser->TypeNames = NULL;
+}
 
 STATIC VOID ParserPrintSourceLine(CONST PARSER *Parser, TOKEN Token)
 {
@@ -171,6 +255,8 @@ STATIC PRECEDENCE ParserTokenPrecedence(TOKEN_TYPES Type)
         return PREC_FACTOR;
     case TOKEN_DELIM_LPAREN:
     case TOKEN_DELIM_LBRACKET:
+    case TOKEN_OP_DOT:
+    case TOKEN_OP_ARROW:
     case TOKEN_OP_INCREMENT:
     case TOKEN_OP_DECREMENT:
         return PREC_CALL;
@@ -183,6 +269,8 @@ STATIC AST_NODE *ParserParseStatement(PARSER *Parser);
 STATIC AST_NODE *ParserParseBlock(PARSER *Parser);
 STATIC AST_NODE *ParserParseExpression(PARSER *Parser, PRECEDENCE Precedence);
 STATIC AST_NODE *ParserParseLoopInitializer(PARSER *Parser);
+STATIC AST_NODE *ParserParseTypeExpression(PARSER *Parser);
+STATIC AST_NODE *ParserParseTypedVarDecl(PARSER *Parser, AST_NODE_TYPE Type, TOKEN RootToken);
 
 STATIC BOOLEAN ParserConsumeDeclaratorStars(PARSER *Parser)
 {
@@ -334,6 +422,22 @@ STATIC AST_NODE *ParserParseIndex(PARSER *Parser, AST_NODE *Left)
     return Node;
 }
 
+STATIC AST_NODE *ParserParseMember(PARSER *Parser, AST_NODE *Left)
+{
+    AST_NODE *Node;
+
+    Node       = AstCreateNode(AST_NODE_MEMBER, Parser->CurrentToken);
+    Node->Left = Left;
+
+    if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected member name"))
+    {
+        return Node;
+    }
+
+    Node->Right = ParserCreateLeaf(Parser, AST_NODE_IDENTIFIER);
+    return Node;
+}
+
 STATIC AST_NODE *ParserParseInfix(PARSER *Parser, AST_NODE *Left)
 {
     AST_NODE  *Node;
@@ -348,6 +452,11 @@ STATIC AST_NODE *ParserParseInfix(PARSER *Parser, AST_NODE *Left)
     if (ParserCurrentIs(Parser, TOKEN_DELIM_LBRACKET))
     {
         return ParserParseIndex(Parser, Left);
+    }
+
+    if (ParserCurrentIs(Parser, TOKEN_OP_DOT) || ParserCurrentIs(Parser, TOKEN_OP_ARROW))
+    {
+        return ParserParseMember(Parser, Left);
     }
 
     if (ParserCurrentIs(Parser, TOKEN_OP_INCREMENT) || ParserCurrentIs(Parser, TOKEN_OP_DECREMENT))
@@ -451,7 +560,7 @@ STATIC AST_NODE *ParserParseVarDeclFromCurrentName(PARSER *Parser, TOKEN SetToke
     AST_NODE *ArraySpec;
     BOOLEAN   IsPointerDecl;
 
-    Root = AstCreateNode(AST_NODE_SET, SetToken);
+    Root          = AstCreateNode(AST_NODE_SET, SetToken);
     IsPointerDecl = IsFirstPointerDecl;
 
     while (!Parser->PanicMode)
@@ -508,13 +617,74 @@ STATIC AST_NODE *ParserParseVarDeclFromCurrentName(PARSER *Parser, TOKEN SetToke
     return Root;
 }
 
+STATIC AST_NODE *ParserParseTypedVarDecl(PARSER *Parser, AST_NODE_TYPE Type, TOKEN RootToken)
+{
+    AST_NODE *Root;
+    AST_NODE *TypeNode;
+    AST_NODE *Decl;
+    AST_NODE *ArraySpec;
+    BOOLEAN   IsPointerDecl;
+
+    Root       = AstCreateNode(Type, RootToken);
+    TypeNode   = ParserCreateLeaf(Parser, AST_NODE_IDENTIFIER);
+    Root->Left = TypeNode;
+
+    do
+    {
+        IsPointerDecl = ParserConsumeDeclaratorStars(Parser);
+        if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected variable name after type"))
+        {
+            return Root;
+        }
+
+        Decl = ParserCreateLeaf(Parser, AST_NODE_IDENTIFIER);
+        if (IsPointerDecl)
+        {
+            Decl->Flags |= AST_NODE_FLAG_POINTER_DECL;
+        }
+
+        if (ParserPeekIs(Parser, TOKEN_DELIM_LBRACKET))
+        {
+            ParserNextToken(Parser);
+            ArraySpec = AstCreateNode(AST_NODE_ARRAY, Parser->CurrentToken);
+
+            if (!ParserPeekIs(Parser, TOKEN_DELIM_RBRACKET))
+            {
+                ParserNextToken(Parser);
+                ArraySpec->Left = ParserParseExpression(Parser, PREC_NONE);
+            }
+
+            ParserExpectPeek(Parser, TOKEN_DELIM_RBRACKET, "expected ']' after array declaration");
+            Decl->Left = ArraySpec;
+        }
+
+        if (ParserPeekIs(Parser, TOKEN_OP_ASSIGN))
+        {
+            ParserNextToken(Parser);
+            ParserNextToken(Parser);
+            Decl->Right = ParserParseExpression(Parser, PREC_NONE);
+        }
+
+        AstAddChild(Root, Decl);
+        if (!ParserPeekIs(Parser, TOKEN_DELIM_COMMA))
+        {
+            break;
+        }
+
+        ParserNextToken(Parser);
+    } while (!Parser->PanicMode);
+
+    ParserExpectPeek(Parser, TOKEN_DELIM_SEMICOLON, "expected ';' after declaration");
+    return Root;
+}
+
 STATIC AST_NODE *ParserParseParam(PARSER *Parser)
 {
     AST_NODE *Param;
     BOOLEAN   IsPointerDecl;
 
-    Param       = AstCreateNode(AST_NODE_PARAM, Parser->CurrentToken);
-    Param->Left = ParserParseIdentifierLikeType(Parser);
+    Param         = AstCreateNode(AST_NODE_PARAM, Parser->CurrentToken);
+    Param->Left   = ParserParseIdentifierLikeType(Parser);
 
     IsPointerDecl = ParserConsumeDeclaratorStars(Parser);
     if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected parameter name"))
@@ -533,6 +703,7 @@ STATIC AST_NODE *ParserParseParam(PARSER *Parser)
         ParserNextToken(Parser);
         if (ParserPeekIs(Parser, TOKEN_DELIM_RBRACKET))
         {
+            Param->Flags |= AST_NODE_FLAG_ARRAY_PARAM;
             ParserNextToken(Parser);
         }
         else
@@ -542,6 +713,223 @@ STATIC AST_NODE *ParserParseParam(PARSER *Parser)
     }
 
     return Param;
+}
+
+STATIC AST_NODE *ParserParseEnumBody(PARSER *Parser, TOKEN EnumToken)
+{
+    AST_NODE *Node;
+    AST_NODE *Member;
+
+    Node = AstCreateNode(AST_NODE_ENUM, EnumToken);
+    if (!ParserExpectPeek(Parser, TOKEN_DELIM_LBRACE, "expected '{' after enum"))
+    {
+        return Node;
+    }
+
+    if (ParserPeekIs(Parser, TOKEN_DELIM_RBRACE))
+    {
+        ParserNextToken(Parser);
+        return Node;
+    }
+
+    while (!Parser->PanicMode)
+    {
+        ParserNextToken(Parser);
+        if (!ParserCurrentIs(Parser, TOKEN_IDENTIFIER))
+        {
+            ParserErrorAt(Parser, Parser->CurrentToken, "expected enum member name");
+            return Node;
+        }
+
+        Member = AstCreateNode(AST_NODE_ENUM_MEMBER, Parser->CurrentToken);
+        if (ParserPeekIs(Parser, TOKEN_OP_ASSIGN))
+        {
+            ParserNextToken(Parser);
+            ParserNextToken(Parser);
+            Member->Right = ParserParseExpression(Parser, PREC_NONE);
+        }
+
+        AstAddChild(Node, Member);
+        if (!ParserPeekIs(Parser, TOKEN_DELIM_COMMA))
+        {
+            break;
+        }
+
+        ParserNextToken(Parser);
+        if (ParserPeekIs(Parser, TOKEN_DELIM_RBRACE))
+        {
+            break;
+        }
+    }
+
+    ParserExpectPeek(Parser, TOKEN_DELIM_RBRACE, "expected '}' after enum members");
+    return Node;
+}
+
+STATIC AST_NODE *ParserParseEnumType(PARSER *Parser) { return ParserParseEnumBody(Parser, Parser->CurrentToken); }
+
+STATIC AST_NODE *ParserParseStructField(PARSER *Parser)
+{
+    AST_NODE *Field;
+    AST_NODE *TypeNode;
+    BOOLEAN   IsPointerDecl;
+
+    Field         = AstCreateNode(AST_NODE_FIELD, Parser->CurrentToken);
+    TypeNode      = ParserCreateLeaf(Parser, AST_NODE_IDENTIFIER);
+    Field->Left   = TypeNode;
+
+    IsPointerDecl = ParserConsumeDeclaratorStars(Parser);
+    if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected field name"))
+    {
+        return Field;
+    }
+
+    Field->Token = Parser->CurrentToken;
+    if (IsPointerDecl)
+    {
+        Field->Flags |= AST_NODE_FLAG_POINTER_DECL;
+    }
+
+    ParserExpectPeek(Parser, TOKEN_DELIM_SEMICOLON, "expected ';' after struct field");
+    return Field;
+}
+
+STATIC AST_NODE *ParserParseStructBody(PARSER *Parser, TOKEN StructToken)
+{
+    AST_NODE *Node;
+
+    Node = AstCreateNode(AST_NODE_STRUCT, StructToken);
+    if (!ParserExpectPeek(Parser, TOKEN_DELIM_LBRACE, "expected '{' after struct"))
+    {
+        return Node;
+    }
+
+    while (!ParserPeekIs(Parser, TOKEN_DELIM_RBRACE) && !ParserPeekIs(Parser, TOKEN_EOF) && !Parser->PanicMode)
+    {
+        ParserNextToken(Parser);
+        if (!ParserCurrentIs(Parser, TOKEN_IDENTIFIER) && !ParserCurrentIs(Parser, TOKEN_KW_SET))
+        {
+            ParserErrorAt(Parser, Parser->CurrentToken, "expected struct field type");
+            return Node;
+        }
+
+        AstAddChild(Node, ParserParseStructField(Parser));
+    }
+
+    ParserExpectPeek(Parser, TOKEN_DELIM_RBRACE, "expected '}' after struct fields");
+    return Node;
+}
+
+STATIC AST_NODE *ParserParseStructType(PARSER *Parser) { return ParserParseStructBody(Parser, Parser->CurrentToken); }
+
+STATIC AST_NODE *ParserParseTypeExpression(PARSER *Parser)
+{
+    switch (Parser->CurrentToken.type)
+    {
+    case TOKEN_KW_ENUM:
+        return ParserParseEnumType(Parser);
+    case TOKEN_KW_STRUCT:
+        return ParserParseStructType(Parser);
+    case TOKEN_IDENTIFIER:
+    case TOKEN_KW_SET:
+    case TOKEN_KW_CONST:
+    case TOKEN_KW_TYPE:
+        return ParserCreateLeaf(Parser, AST_NODE_IDENTIFIER);
+    default:
+        ParserErrorAt(Parser, Parser->CurrentToken, "expected type expression");
+        return NULL;
+    }
+}
+
+STATIC AST_NODE *ParserParseStructDecl(PARSER *Parser)
+{
+    AST_NODE *Node;
+    AST_NODE *StructNode;
+    TOKEN     StructToken;
+    TOKEN     NameToken;
+
+    StructToken = Parser->CurrentToken;
+    Node        = AstCreateNode(AST_NODE_TYPE_DECL, StructToken);
+
+    if (ParserPeekIs(Parser, TOKEN_IDENTIFIER))
+    {
+        ParserNextToken(Parser);
+        NameToken   = Parser->CurrentToken;
+        Node->Token = NameToken;
+        Node->Left  = ParserParseStructBody(Parser, StructToken);
+        ParserExpectPeek(Parser, TOKEN_DELIM_SEMICOLON, "expected ';' after struct declaration");
+        return Node;
+    }
+
+    StructNode = ParserParseStructBody(Parser, StructToken);
+    Node->Left = StructNode;
+    if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected struct name after struct body"))
+    {
+        return Node;
+    }
+
+    Node->Token = Parser->CurrentToken;
+    ParserExpectPeek(Parser, TOKEN_DELIM_SEMICOLON, "expected ';' after struct declaration");
+    return Node;
+}
+
+STATIC AST_NODE *ParserParseTypeDecl(PARSER *Parser)
+{
+    AST_NODE *Node;
+    TOKEN     TypeToken;
+
+    TypeToken = Parser->CurrentToken;
+    Node      = AstCreateNode(AST_NODE_TYPE_DECL, TypeToken);
+
+    if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected type name"))
+    {
+        return Node;
+    }
+    Node->Token = Parser->CurrentToken;
+    Node->Flags |= AST_NODE_FLAG_TYPE_REGISTERED;
+    ParserRegisterTypeName(Parser, Node->Token);
+
+    if (!ParserExpectPeek(Parser, TOKEN_OP_ASSIGN, "expected '=' after type name"))
+    {
+        return Node;
+    }
+
+    ParserNextToken(Parser);
+    Node->Left = ParserParseTypeExpression(Parser);
+    ParserExpectPeek(Parser, TOKEN_DELIM_SEMICOLON, "expected ';' after type declaration");
+    return Node;
+}
+
+STATIC AST_NODE *ParserParseEnumDecl(PARSER *Parser)
+{
+    AST_NODE *Node;
+    AST_NODE *EnumNode;
+    TOKEN     EnumToken;
+    TOKEN     NameToken;
+
+    EnumToken = Parser->CurrentToken;
+    Node      = AstCreateNode(AST_NODE_TYPE_DECL, EnumToken);
+
+    if (ParserPeekIs(Parser, TOKEN_IDENTIFIER))
+    {
+        ParserNextToken(Parser);
+        NameToken   = Parser->CurrentToken;
+        Node->Token = NameToken;
+        Node->Left  = ParserParseEnumBody(Parser, EnumToken);
+        ParserExpectPeek(Parser, TOKEN_DELIM_SEMICOLON, "expected ';' after enum declaration");
+        return Node;
+    }
+
+    EnumNode   = ParserParseEnumBody(Parser, EnumToken);
+    Node->Left = EnumNode;
+    if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected enum name after enum body"))
+    {
+        return Node;
+    }
+
+    Node->Token = Parser->CurrentToken;
+    ParserExpectPeek(Parser, TOKEN_DELIM_SEMICOLON, "expected ';' after enum declaration");
+    return Node;
 }
 
 STATIC AST_NODE *ParserParseFunction(PARSER *Parser, TOKEN SetToken)
@@ -581,10 +969,10 @@ STATIC AST_NODE *ParserParseFunction(PARSER *Parser, TOKEN SetToken)
 
 STATIC AST_NODE *ParserParseSetOrFunction(PARSER *Parser)
 {
-    TOKEN SetToken;
+    TOKEN   SetToken;
     BOOLEAN IsPointerDecl;
 
-    SetToken = Parser->CurrentToken;
+    SetToken      = Parser->CurrentToken;
     IsPointerDecl = ParserConsumeDeclaratorStars(Parser);
     if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected name after set"))
     {
@@ -654,6 +1042,13 @@ STATIC AST_NODE *ParserParseIf(PARSER *Parser)
     if (ParserPeekIs(Parser, TOKEN_KW_ELSE))
     {
         ParserNextToken(Parser);
+        if (ParserPeekIs(Parser, TOKEN_KW_IF))
+        {
+            ParserNextToken(Parser);
+            AstAddChild(Node, ParserParseIf(Parser));
+            return Node;
+        }
+
         if (!ParserExpectPeek(Parser, TOKEN_DELIM_LBRACE, "expected else block"))
         {
             return Node;
@@ -744,7 +1139,21 @@ STATIC AST_NODE *ParserParseStatement(PARSER *Parser)
     case TOKEN_KW_SET:
         return ParserParseSetOrFunction(Parser);
     case TOKEN_KW_CONST:
+        if (ParserIsKnownTypeName(Parser, Parser->PeekToken))
+        {
+            TOKEN ConstToken;
+
+            ConstToken = Parser->CurrentToken;
+            ParserNextToken(Parser);
+            return ParserParseTypedVarDecl(Parser, AST_NODE_CONST, ConstToken);
+        }
         return ParserParseVarDecl(Parser, AST_NODE_CONST);
+    case TOKEN_KW_TYPE:
+        return ParserParseTypeDecl(Parser);
+    case TOKEN_KW_ENUM:
+        return ParserParseEnumDecl(Parser);
+    case TOKEN_KW_STRUCT:
+        return ParserParseStructDecl(Parser);
     case TOKEN_KW_IF:
         return ParserParseIf(Parser);
     case TOKEN_KW_LOOP:
@@ -758,6 +1167,10 @@ STATIC AST_NODE *ParserParseStatement(PARSER *Parser)
     case TOKEN_KW_QUIT:
         return ParserParseControlKeyword(Parser, AST_NODE_QUIT);
     default:
+        if (ParserIsKnownTypeName(Parser, Parser->CurrentToken))
+        {
+            return ParserParseTypedVarDecl(Parser, AST_NODE_SET, Parser->CurrentToken);
+        }
         return ParserParseExpressionStatement(Parser);
     }
 }
@@ -795,6 +1208,7 @@ VOID ParserInit(PARSER *Parser, LEXER *Lexer)
     Parser->Lexer             = Lexer;
     Parser->HadError          = FALSE;
     Parser->PanicMode         = FALSE;
+    Parser->TypeNames         = NULL;
 
     Parser->CurrentToken.type = TOKEN_UNKNOWN;
     Parser->PeekToken.type    = TOKEN_UNKNOWN;
@@ -830,8 +1244,10 @@ AST_NODE *ParserParseProgram(PARSER *Parser)
     if (Parser->HadError)
     {
         AstFree(Program);
+        ParserFreeTypeNames(Parser);
         return NULL;
     }
 
+    ParserFreeTypeNames(Parser);
     return Program;
 }

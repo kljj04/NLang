@@ -8,7 +8,7 @@ Copyright (C) 2026 NLang Developer `kljj04`. All rights reserved.
 ## 1. Keywords & Identifier
 
 ### 1.1 Keywords
-NLang reserves the following 11 keywords:
+NLang reserves the following 14 keywords:
 
 | Keyword  | Description                                 |
 |:---------|:--------------------------------------------|
@@ -21,6 +21,9 @@ NLang reserves the following 11 keywords:
 | `resume` | resume a loop                               |
 | `return` | Returns a value from a function             |
 | `quit`   | Terminates execution                        |
+| `type`   | Declares a type                             |
+| `enum`   | Defines an enum type                        |
+| `struct` | Defines a struct type                       |
 | `TRUE`   | Boolean true literal                        |
 | `FALSE`  | Boolean false literal                       |
 
@@ -42,15 +45,15 @@ NLang reserves the following 11 keywords:
 
 Supported escape sequences in string and char literals:
 
-| Escape | Meaning       |
-|:-------|:--------------|
-| `\n`   | Newline       |
-| `\t`   | Horizontal tab |
-| `\b`   | Backspace     |
-| `\a`   | Alert         |
-| `\v`   | Vertical tab  |
+| Escape | Meaning         |
+|:-------|:----------------|
+| `\n`   | Newline         |
+| `\t`   | Horizontal tab  |
+| `\b`   | Backspace       |
+| `\a`   | Alert           |
+| `\v`   | Vertical tab    |
 | `\r`   | Carriage return |
-| `\\`   | Backslash     |
+| `\\`   | Backslash       |
 
 ---
 
@@ -108,6 +111,49 @@ print("<a>\n");
 `&value` takes the address of an assignable value.
 `*ptr` dereferences a pointer.
 
+### 3.4 Type Declarations
+
+```nlang
+type INT = int;
+
+type Color = enum {
+    RED,
+    GREEN = 5,
+    BLUE
+};
+
+set color = BLUE;
+print(color); // Color.BLUE
+```
+
+Struct types are registered with `type Name = struct { ... };`.
+Fields may use `set`, primitive types, or registered type names.
+Use `.` for direct struct access and `->` for pointer access.
+
+```nlang
+type Point = struct {
+    int x;
+    int y;
+    string name;
+};
+
+Point p;
+p.x = 10;
+p.y = 32;
+p.name = "origin-ish";
+
+Point *pp = &p;
+pp->x = pp->x + 100;
+
+print("<p>\n");
+```
+
+Type declarations use the same declaration shape as value declarations:
+
+```text
+keyword target = value;
+```
+
 ---
 
 ## 4. Built-in Functions
@@ -123,6 +169,25 @@ print("hello <name>\n");
 - `print(...)` writes values without an automatic trailing newline.
 - `read(name)` reads one line from stdin into an assignable variable.
 - String interpolation uses `<name>` inside string literals.
+- `readfile(path)` reads an entire file into a string.
+- `writefile(path, text)` writes a string to a file.
+- `appendfile(path, text)` appends a string to a file.
+- `exists(path)` returns whether a file can be opened.
+- `len(value)`, `charat(text, index)`, and `substr(text, start, count)` provide bootstrap-friendly string helpers.
+
+Native compiler MVP:
+
+```sh
+nlang file.n -o out
+nlang file.n -o out.exe
+nlang file.n -o out --target linux
+nlang file.n -o out.exe --target windows
+nlang file.n --emit-asm -o out.s
+```
+
+The first native compiler backend emits x86_64 assembly and links it into an executable.
+It currently supports integer-style variables, arithmetic, comparisons, direct `print(...)`, `if`/`else`, condition `loop`, assignment, postfix increment/decrement, `quit`, and `return`.
+Linux outputs are ELF. Windows outputs are PE/COFF and should use a `.exe` file name.
 
 ---
 
@@ -163,23 +228,23 @@ print("hello <name>\n");
 
 ### 5.2. Precedence
 
-| Priority | Category         | Operators                | Description                            |
-| :------: | :--------------- | :----------------------- | :------------------------------------- |
-|  **1**   | Call / Subscript | `()`, `[]`               | Function invocation and array indexing |
-|  **2**   | Unary            | `!`, `~`, `+`, `-`, `*`, `&` | Logical NOT, Bitwise NOT, Unary sign, pointer operations |
-|  **3**   | Factor           | `*`, `/`, `%`            | Multiplication, Division, Modulo       |
-|  **4**   | Term             | `+`, `-`                 | Addition, Subtraction                  |
-|  **5**   | Shift            | `<<`, `>>`, `<<<`, `>>>` | Bitwise shift and circular shift       |
-|  **6**   | Bit NAND / NOR   | `~&`, `~\|`              | Composite bitwise operators            |
-|  **7**   | Bit AND          | `&`                      | Bitwise AND                            |
-|  **8**   | Bit XOR          | `^`                      | Bitwise XOR                            |
-|  **9**   | Bit OR           | `\|`                     | Bitwise OR                             |
-|  **10**  | Relational       | `<`, `>`, `<=`, `>=`     | Relational comparison                  |
-|  **11**  | Equality         | `==`, `!=`               | Equality comparison                    |
-|  **12**  | Logical AND      | `&&`                     | Short-circuit logical AND              |
-|  **13**  | Logical OR       | `\|\|`                   | Short-circuit logical OR               |
-|  **14**  | Special Swap     | `<=>`                    | Swaps values of two variables          |
-|  **15**  | Assignment       | `=`                      | Variable assignment                    |
+| Priority | Category         | Operators                | Description                                               |
+| :------: | :--------------- | :----------------------- |:----------------------------------------------------------|
+|  **1**   | Call / Subscript | `()`, `[]`, `.`, `->`    | Function invocation, indexing, and member access          |
+|  **2**   | Unary            | `!`, `~`, `+`, `-`, `*`, `&` | Logical NOT, Bitwise NOT, Unary sign, pointer operations  |
+|  **3**   | Factor           | `*`, `/`, `%`            | Multiplication, Division, Modulo                          |
+|  **4**   | Term             | `+`, `-`                 | Addition, Subtraction                                     |
+|  **5**   | Shift            | `<<`, `>>`, `<<<`, `>>>` | Bitwise shift and circular shift                          |
+|  **6**   | Bit NAND / NOR   | `~&`, `~\|`              | Composite bitwise operators                               |
+|  **7**   | Bit AND          | `&`                      | Bitwise AND                                               |
+|  **8**   | Bit XOR          | `^`                      | Bitwise XOR                                               |
+|  **9**   | Bit OR           | `\|`                     | Bitwise OR                                                |
+|  **10**  | Relational       | `<`, `>`, `<=`, `>=`     | Relational comparison                                     |
+|  **11**  | Equality         | `==`, `!=`               | Equality comparison                                       |
+|  **12**  | Logical AND      | `&&`                     | Short-circuit logical AND                                 |
+|  **13**  | Logical OR       | `\|\|`                   | Short-circuit logical OR                                  |
+|  **14**  | Special Swap     | `<=>`                    | Swaps values of two variables                             |
+|  **15**  | Assignment       | `=`                      | Variable assignment                                       |
 
 ---
 
@@ -190,8 +255,10 @@ print("hello <name>\n");
 ```nlang
 if (score >= 90) {
     set grade = 'A';
-} else {
+} else if (score >= 80) {
     set grade = 'B';
+} else {
+    set grade = 'C';
 }
 ```
 

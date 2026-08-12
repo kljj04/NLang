@@ -1,0 +1,90 @@
+{
+  "name": "n-language-support",
+  "displayName": "N Language Support",
+  "description": "Syntax highlighting and language server support for the N programming language.",
+  "version": "0.1.3",
+  "publisher": "kljj04",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kljj04/NLang"
+  },
+  "engines": {
+    "vscode": "^1.92.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "icon": "icons/namuwiki-logo.png",
+  "activationEvents": [
+    "onLanguage:n"
+  ],
+  "main": "./client/extension.js",
+  "scripts": {
+    "check": "node --check client/extension.js && node --check server/server.js",
+    "package": "vsce package"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "n",
+        "aliases": [
+          "N",
+          "NLang"
+        ],
+        "extensions": [
+          ".n"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/n.svg",
+          "dark": "./icons/n.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "n",
+        "scopeName": "source.n",
+        "path": "./syntaxes/n.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "n",
+        "path": "./snippets/n.json"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "n-file-icons",
+        "label": "N File Icons",
+        "path": "./icons/n-icon-theme.json"
+      }
+    ],
+    "configuration": {
+      "title": "N",
+      "properties": {
+        "n.executablePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the nlang executable used for parser diagnostics. Empty means auto-detect from the workspace."
+        },
+        "n.diagnostics.useInterpreter": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run nlang with --ast on a temporary file to collect parser diagnostics."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^10.1.0",
+    "vscode-languageserver": "^10.1.0",
+    "vscode-languageserver-textdocument": "^1.0.12"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.6.0"
+  }
+}

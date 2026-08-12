@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include <ast.h>
+#include <compiler.h>
 #include <interpreter.h>
 #include <lexer.h>
 #include <parser.h>
@@ -54,6 +55,12 @@ STATIC CONST CHAR8 *GetTokenTypeName(TOKEN_TYPES Type)
         return "TOKEN_KW_FALSE";
     case TOKEN_KW_QUIT:
         return "TOKEN_KW_QUIT";
+    case TOKEN_KW_TYPE:
+        return "TOKEN_KW_TYPE";
+    case TOKEN_KW_ENUM:
+        return "TOKEN_KW_ENUM";
+    case TOKEN_KW_STRUCT:
+        return "TOKEN_KW_STRUCT";
 
     case TOKEN_OP_PLUS:
         return "TOKEN_OP_PLUS";
@@ -111,6 +118,10 @@ STATIC CONST CHAR8 *GetTokenTypeName(TOKEN_TYPES Type)
         return "TOKEN_OP_RLSHIFT";
     case TOKEN_OP_RRSHIFT:
         return "TOKEN_OP_RRSHIFT";
+    case TOKEN_OP_DOT:
+        return "TOKEN_OP_DOT";
+    case TOKEN_OP_ARROW:
+        return "TOKEN_OP_ARROW";
 
     case TOKEN_DELIM_LPAREN:
         return "TOKEN_DELIM_LPAREN";
@@ -142,7 +153,12 @@ STATIC CONST CHAR8 *GetTokenTypeName(TOKEN_TYPES Type)
     }
 }
 
-STATIC VOID PrintUsage(CONST CHAR8 *ProgramName) { fprintf(stderr, "Usage: %s <file> [--ast|--tokens]\n", ProgramName); }
+STATIC VOID PrintUsage(CONST CHAR8 *ProgramName)
+{
+    fprintf(stderr, "Usage: %s <file> [--ast|--tokens]\n", ProgramName);
+    fprintf(stderr, "       %s <file> -o <output> [--target linux|windows]\n", ProgramName);
+    fprintf(stderr, "       %s <file> --emit-asm -o <output.s> [--target linux|windows]\n", ProgramName);
+}
 
 STATIC CHAR8 *ReadFile(CONST CHAR8 *Path)
 {
@@ -265,20 +281,135 @@ STATIC BOOLEAN ExecuteSource(CONST CHAR8 *SourceCode)
     return Succeeded;
 }
 
+STATIC BOOLEAN OutputLooksWindows(CONST CHAR8 *OutputPath)
+{
+    UINT32 Len;
+
+    if (OutputPath == NULL)
+    {
+        return FALSE;
+    }
+
+    Len = (UINT32)strlen(OutputPath);
+    if (Len < 4)
+    {
+        return FALSE;
+    }
+
+    return OutputPath[Len - 4] == '.' && (OutputPath[Len - 3] == 'e' || OutputPath[Len - 3] == 'E') && (OutputPath[Len - 2] == 'x' || OutputPath[Len - 2] == 'X') && (OutputPath[Len - 1] == 'e' || OutputPath[Len - 1] == 'E');
+}
+
+STATIC BOOLEAN CompileSource(CONST CHAR8 *SourceCode, CONST CHAR8 *OutputPath, BOOLEAN EmitAssembly, COMPILER_TARGET Target)
+{
+    AST_NODE *Program;
+    BOOLEAN   Succeeded;
+
+    Program = ParseSource(SourceCode);
+    if (Program == NULL)
+    {
+        return FALSE;
+    }
+
+    Succeeded = EmitAssembly ? CompilerEmitAssembly(Program, SourceCode, OutputPath, Target) : CompilerCompileExecutable(Program, SourceCode, OutputPath, Target);
+    AstFree(Program);
+    return Succeeded;
+}
+
 INT32 main(INT32 Argc, CHAR8 **Argv)
 {
-    CHAR8 *SourceCode;
-    INT32  ExitCode;
+    CHAR8          *SourceCode;
+    CONST CHAR8    *OutputPath;
+    BOOLEAN         EmitAssembly;
+    BOOLEAN         DumpTokenMode;
+    BOOLEAN         DumpAstMode;
+    BOOLEAN         TargetWasSet;
+    COMPILER_TARGET Target;
+    INT32           ExitCode;
+    INT32           Index;
 
-    if (Argc != 2 && Argc != 3)
+    if (Argc < 2)
     {
         PrintUsage(Argv[0]);
         return EXIT_FAILURE;
     }
 
-    if (Argc == 3 && strcmp(Argv[2], "--tokens") != 0 && strcmp(Argv[2], "--ast") != 0)
+    OutputPath    = NULL;
+    EmitAssembly  = FALSE;
+    DumpTokenMode = FALSE;
+    DumpAstMode   = FALSE;
+    TargetWasSet  = FALSE;
+    Target        = COMPILER_TARGET_LINUX_X86_64;
+
+    for (Index = 2; Index < Argc; Index++)
+    {
+        if (strcmp(Argv[Index], "--tokens") == 0)
+        {
+            DumpTokenMode = TRUE;
+        }
+        else if (strcmp(Argv[Index], "--ast") == 0)
+        {
+            DumpAstMode = TRUE;
+        }
+        else if (strcmp(Argv[Index], "--emit-asm") == 0)
+        {
+            EmitAssembly = TRUE;
+        }
+        else if (strcmp(Argv[Index], "-o") == 0)
+        {
+            if (Index + 1 >= Argc)
+            {
+                PrintUsage(Argv[0]);
+                return EXIT_FAILURE;
+            }
+            OutputPath = Argv[++Index];
+        }
+        else if (strcmp(Argv[Index], "--target") == 0)
+        {
+            if (Index + 1 >= Argc)
+            {
+                PrintUsage(Argv[0]);
+                return EXIT_FAILURE;
+            }
+
+            Index++;
+            if (strcmp(Argv[Index], "linux") == 0 || strcmp(Argv[Index], "elf") == 0)
+            {
+                Target       = COMPILER_TARGET_LINUX_X86_64;
+                TargetWasSet = TRUE;
+            }
+            else if (strcmp(Argv[Index], "windows") == 0 || strcmp(Argv[Index], "win") == 0 || strcmp(Argv[Index], "pe") == 0)
+            {
+                Target       = COMPILER_TARGET_WINDOWS_X86_64;
+                TargetWasSet = TRUE;
+            }
+            else
+            {
+                PrintUsage(Argv[0]);
+                return EXIT_FAILURE;
+            }
+        }
+        else
+        {
+            PrintUsage(Argv[0]);
+            return EXIT_FAILURE;
+        }
+    }
+
+    if ((DumpTokenMode || DumpAstMode) && (OutputPath != NULL || EmitAssembly || (DumpTokenMode && DumpAstMode)))
     {
         PrintUsage(Argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    if (EmitAssembly && OutputPath == NULL)
+    {
+        PrintUsage(Argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    if (!EmitAssembly && OutputPath != NULL && TargetWasSet && Target == COMPILER_TARGET_WINDOWS_X86_64 && !OutputLooksWindows(OutputPath))
+    {
+        fprintf(stderr, "nlang: windows target output should end with .exe\n");
         return EXIT_FAILURE;
     }
 
@@ -288,14 +419,22 @@ INT32 main(INT32 Argc, CHAR8 **Argv)
         return EXIT_FAILURE;
     }
 
-    if (Argc == 3 && strcmp(Argv[2], "--tokens") == 0)
+    if (DumpTokenMode)
     {
         DumpTokens(SourceCode);
         ExitCode = EXIT_SUCCESS;
     }
-    else if (Argc == 3 && strcmp(Argv[2], "--ast") == 0)
+    else if (DumpAstMode)
     {
         ExitCode = DumpAst(SourceCode) ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    else if (OutputPath != NULL)
+    {
+        if (!TargetWasSet && OutputLooksWindows(OutputPath))
+        {
+            Target = COMPILER_TARGET_WINDOWS_X86_64;
+        }
+        ExitCode = CompileSource(SourceCode, OutputPath, EmitAssembly, Target) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     else
     {

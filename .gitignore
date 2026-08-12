@@ -1,3 +1,12 @@
 .idea/
+.vscode/
 build/
 NLang/
+test.n
+tes.n
+test.nlang
+
+tools/jetbrains-n/.intellijPlatform/
+tools/vscode-n/node_modules/
+tools/vscode-n/*.vsix
+tools/vscode-n/*.bak*

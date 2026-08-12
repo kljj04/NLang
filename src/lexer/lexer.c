@@ -128,6 +128,12 @@ STATIC TOKEN_TYPES LexerLookupKeyword(CONST CHAR8 *Str, UINT32 Len)
         return TOKEN_KW_FALSE;
     if (Len == 4 && strncmp(Str, "quit", 4) == 0)
         return TOKEN_KW_QUIT;
+    if (Len == 4 && strncmp(Str, "type", 4) == 0)
+        return TOKEN_KW_TYPE;
+    if (Len == 4 && strncmp(Str, "enum", 4) == 0)
+        return TOKEN_KW_ENUM;
+    if (Len == 6 && strncmp(Str, "struct", 6) == 0)
+        return TOKEN_KW_STRUCT;
 
     return TOKEN_IDENTIFIER;
 }
@@ -300,6 +306,11 @@ TOKEN LexerNextToken(LEXER *Lexer)
             LexerReadChar(Lexer);
             Type = TOKEN_OP_DECREMENT;
         }
+        else if (LexerPeekChar(Lexer) == '>')
+        {
+            LexerReadChar(Lexer);
+            Type = TOKEN_OP_ARROW;
+        }
         else
         {
             Type = TOKEN_OP_MINUS;
@@ -317,6 +328,9 @@ TOKEN LexerNextToken(LEXER *Lexer)
         break;
     case '%':
         Type = TOKEN_OP_PERCENT;
+        break;
+    case '.':
+        Type = TOKEN_OP_DOT;
         break;
     case '(':
         Type = TOKEN_DELIM_LPAREN;

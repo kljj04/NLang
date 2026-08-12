@@ -20,12 +20,31 @@ STATIC VOID ExecuteVarDecl(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node, B
     INT64  ArrayLen;
     VALUE  Value;
     VALUE  SizeValue;
+    TOKEN  DeclaredType;
+    BOOLEAN HasDeclaredType;
+
+    memset(&DeclaredType, 0, sizeof(DeclaredType));
+    HasDeclaredType = Node->Left != NULL && Node->Left->Type == AST_NODE_IDENTIFIER;
+    if (HasDeclaredType)
+    {
+        DeclaredType = Node->Left->Token;
+    }
 
     for (Index = 0; Index < Node->ChildCount && !Interpreter->HadError; Index++)
     {
-        Value = ValueInt(0);
+        BOOLEAN IsArrayDecl;
+        BOOLEAN IsPointerDecl;
 
-        if (Node->Children[Index]->Left != NULL && Node->Children[Index]->Left->Type == AST_NODE_ARRAY)
+        IsArrayDecl = Node->Children[Index]->Left != NULL && Node->Children[Index]->Left->Type == AST_NODE_ARRAY;
+        IsPointerDecl = (Node->Children[Index]->Flags & AST_NODE_FLAG_POINTER_DECL) != 0;
+        Value = HasDeclaredType ? DefaultValueForDeclaredType(Interpreter, Env, DeclaredType) : ValueInt(0);
+
+        if (IsPointerDecl && !IsArrayDecl && Node->Children[Index]->Right == NULL)
+        {
+            Value = ValuePointer(NULL, FALSE, TRUE, HasDeclaredType ? DeclaredType.value : NULL, HasDeclaredType ? DeclaredType.ValueLen : 0);
+        }
+
+        if (IsArrayDecl)
         {
             if (Node->Children[Index]->Right != NULL)
             {
@@ -67,13 +86,65 @@ STATIC VOID ExecuteVarDecl(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node, B
             break;
         }
 
-        if (Value.Type == VALUE_POINTER && (Node->Children[Index]->Flags & AST_NODE_FLAG_POINTER_DECL) == 0)
+        if (Value.Type == VALUE_POINTER && !IsPointerDecl)
         {
             InterpreterWarningAt(Interpreter, Node->Children[Index]->Token, "initializing non-pointer variable with pointer value");
             InterpreterPointerDeclarationNote(Interpreter, Node->Children[Index]->Token);
         }
 
-        EnvDefine(Interpreter, Env, Node->Children[Index]->Token, Value, IsConst, (Node->Children[Index]->Flags & AST_NODE_FLAG_POINTER_DECL) != 0);
+        if (HasDeclaredType && !IsArrayDecl && !CoerceStorageValue(Interpreter, Env, Node->Children[Index]->Right != NULL ? Node->Children[Index]->Right->Token : Node->Children[Index]->Token, DeclaredType.value, DeclaredType.ValueLen, IsPointerDecl, &Value))
+        {
+            break;
+        }
+
+        EnvDefineTyped(Interpreter, Env, Node->Children[Index]->Token, Value, IsConst, IsPointerDecl, HasDeclaredType && !IsArrayDecl ? DeclaredType.value : NULL, HasDeclaredType && !IsArrayDecl ? DeclaredType.ValueLen : 0);
+    }
+}
+
+STATIC VOID ExecuteTypeDecl(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
+{
+    INT64  NextEnumValue;
+    UINT32 Index;
+
+    if ((Node->Flags & AST_NODE_FLAG_TYPE_REGISTERED) != 0)
+    {
+        EnvDefine(Interpreter, Env, Node->Token, ValueTypeInfo(Node->Token, Node->Left), TRUE, FALSE);
+    }
+
+    if (Interpreter->HadError || Node->Left == NULL || Node->Left->Type != AST_NODE_ENUM)
+    {
+        return;
+    }
+
+    NextEnumValue = 0;
+    for (Index = 0; Index < Node->Left->ChildCount && !Interpreter->HadError; Index++)
+    {
+        AST_NODE *Member;
+        INT64     MemberValue;
+
+        Member      = Node->Left->Children[Index];
+        MemberValue = NextEnumValue;
+
+        if (Member->Right != NULL)
+        {
+            VALUE ExplicitValue;
+
+            ExplicitValue = EvalExpression(Interpreter, Env, Member->Right);
+            if (Interpreter->HadError)
+            {
+                break;
+            }
+            if (!ValueIsNumeric(ExplicitValue))
+            {
+                InterpreterErrorAt(Interpreter, Member->Token, "enum value must be numeric");
+                break;
+            }
+
+            MemberValue = ValueAsInt(ExplicitValue);
+        }
+
+        EnvDefine(Interpreter, Env, Member->Token, ValueEnum(Node->Token, Member->Token, MemberValue), TRUE, FALSE);
+        NextEnumValue = MemberValue + 1;
     }
 }
 
@@ -96,7 +167,14 @@ STATIC VOID ExecuteIf(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
     }
     else if (Node->ChildCount > 1)
     {
-        ExecuteBlock(Interpreter, Env, Node->Children[1]);
+        if (Node->Children[1]->Type == AST_NODE_IF)
+        {
+            ExecuteIf(Interpreter, Env, Node->Children[1]);
+        }
+        else
+        {
+            ExecuteBlock(Interpreter, Env, Node->Children[1]);
+        }
     }
 }
 
@@ -292,6 +370,9 @@ STATIC VOID ExecuteStatement(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
         break;
     case AST_NODE_CONST:
         ExecuteVarDecl(Interpreter, Env, Node, TRUE);
+        break;
+    case AST_NODE_TYPE_DECL:
+        ExecuteTypeDecl(Interpreter, Env, Node);
         break;
     case AST_NODE_EXPR_STMT:
         EvalExpression(Interpreter, Env, Node->Left);

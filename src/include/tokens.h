@@ -28,6 +28,9 @@ typedef enum
     TOKEN_KW_TRUE,         // TRUE
     TOKEN_KW_FALSE,        // FALSE
     TOKEN_KW_QUIT,         // quit
+    TOKEN_KW_TYPE,         // type
+    TOKEN_KW_ENUM,         // enum
+    TOKEN_KW_STRUCT,       // struct
 
     TOKEN_OP_PLUS,         // +
     TOKEN_OP_INCREMENT,    // ++
@@ -57,6 +60,8 @@ typedef enum
     TOKEN_OP_RLSHIFT,      // <<<
     TOKEN_OP_RRSHIFT,      // >>>
     TOKEN_OP_SWAP,         // <=>
+    TOKEN_OP_DOT,          // .
+    TOKEN_OP_ARROW,        // ->
 
     TOKEN_DELIM_LPAREN,    // (
     TOKEN_DELIM_RPAREN,    // )
