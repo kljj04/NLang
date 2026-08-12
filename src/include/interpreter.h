@@ -8,3 +8,4 @@
 #include <types.h>
 
 BOOLEAN InterpreterExecute(AST_NODE *Program, CONST CHAR8 *SourceCode);
+BOOLEAN InterpreterExecuteWithArgs(AST_NODE *Program, CONST CHAR8 *SourceCode, INT32 Argc, CHAR8 **Argv);

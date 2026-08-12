@@ -130,6 +130,8 @@ typedef struct
     EXEC_SIGNAL  Signal;
     VALUE        ReturnValue;
     CONST CHAR8 *SourceCode;
+    INT32        Argc;
+    CHAR8      **Argv;
     BOOLEAN      HasStdoutOutput;
     CHAR8        LastStdoutChar;
 } INTERPRETER;
@@ -137,6 +139,7 @@ typedef struct
 STATIC VOID InterpreterErrorAt(INTERPRETER *Interpreter, TOKEN Token, CONST CHAR8 *Message);
 STATIC VOID InterpreterWarningAt(INTERPRETER *Interpreter, TOKEN Token, CONST CHAR8 *Message);
 STATIC VOID InterpreterPointerDeclarationNote(INTERPRETER *Interpreter, TOKEN Token);
+STATIC BOOLEAN ExpectBuiltinArgCount(INTERPRETER *Interpreter, AST_NODE *Node, UINT32 Count, CONST CHAR8 *Name);
 
 STATIC VALUE EvalExpression(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node);
 STATIC VOID  ExecuteBlock(INTERPRETER *Interpreter, ENV *Parent, AST_NODE *Block);

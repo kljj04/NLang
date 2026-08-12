@@ -1108,19 +1108,46 @@ STATIC AST_NODE *ParserParseLoopInitializer(PARSER *Parser)
 {
     AST_NODE *Root;
     AST_NODE *Decl;
+    AST_NODE *ArraySpec;
+    BOOLEAN   IsPointerDecl;
 
-    if (!ParserCurrentIs(Parser, TOKEN_KW_SET))
+    if (!ParserCurrentIs(Parser, TOKEN_KW_SET) && !ParserIsKnownTypeName(Parser, Parser->CurrentToken))
     {
         return ParserParseExpression(Parser, PREC_NONE);
     }
 
     Root = AstCreateNode(AST_NODE_SET, Parser->CurrentToken);
+    if (!ParserCurrentIs(Parser, TOKEN_KW_SET))
+    {
+        Root->Left = ParserCreateLeaf(Parser, AST_NODE_IDENTIFIER);
+    }
+
+    IsPointerDecl = ParserConsumeDeclaratorStars(Parser);
     if (!ParserExpectPeek(Parser, TOKEN_IDENTIFIER, "expected loop variable name"))
     {
         return Root;
     }
 
     Decl = ParserCreateLeaf(Parser, AST_NODE_IDENTIFIER);
+    if (IsPointerDecl)
+    {
+        Decl->Flags |= AST_NODE_FLAG_POINTER_DECL;
+    }
+    if (ParserPeekIs(Parser, TOKEN_DELIM_LBRACKET))
+    {
+        ParserNextToken(Parser);
+        ArraySpec = AstCreateNode(AST_NODE_ARRAY, Parser->CurrentToken);
+
+        if (!ParserPeekIs(Parser, TOKEN_DELIM_RBRACKET))
+        {
+            ParserNextToken(Parser);
+            ArraySpec->Left = ParserParseExpression(Parser, PREC_NONE);
+        }
+
+        ParserExpectPeek(Parser, TOKEN_DELIM_RBRACKET, "expected ']' after array declaration");
+        Decl->Left = ArraySpec;
+    }
+
     if (ParserPeekIs(Parser, TOKEN_OP_ASSIGN))
     {
         ParserNextToken(Parser);

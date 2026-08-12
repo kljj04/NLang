@@ -37,6 +37,7 @@ typedef struct COMPILER_SYMBOL
     INT32                   Offset;
     COMPILER_VALUE_KIND     Kind;
     BOOLEAN                 IsImmediate;
+    BOOLEAN                 IsGlobal;
     BOOLEAN                 IsConst;
     INT64                   Immediate;
     CONST CHAR8            *TypeName;
@@ -227,12 +228,6 @@ STATIC BOOLEAN AddSymbolTyped(COMPILER *Compiler, TOKEN Name, COMPILER_VALUE_KIN
 {
     COMPILER_SYMBOL *Symbol;
 
-    if (FindSymbol(Compiler, Name) != NULL)
-    {
-        CompilerError(Compiler, Name, "duplicate local variable");
-        return FALSE;
-    }
-
     Symbol = (COMPILER_SYMBOL *)calloc(1, sizeof(COMPILER_SYMBOL));
     if (Symbol == NULL)
     {
@@ -251,6 +246,36 @@ STATIC BOOLEAN AddSymbolTyped(COMPILER *Compiler, TOKEN Name, COMPILER_VALUE_KIN
     Symbol->Next      = Compiler->Symbols;
     Compiler->Symbols = Symbol;
     return TRUE;
+}
+
+STATIC BOOLEAN AddGlobalSymbolTyped(COMPILER *Compiler, TOKEN Name, COMPILER_VALUE_KIND Kind, BOOLEAN IsConst, CONST CHAR8 *TypeName, UINT32 TypeNameLen)
+{
+    COMPILER_SYMBOL *Symbol;
+
+    if (FindSymbol(Compiler, Name) != NULL)
+    {
+        CompilerError(Compiler, Name, "duplicate global variable");
+        return FALSE;
+    }
+
+    Symbol = (COMPILER_SYMBOL *)calloc(1, sizeof(COMPILER_SYMBOL));
+    if (Symbol == NULL)
+    {
+        CompilerError(Compiler, Name, "out of memory");
+        return FALSE;
+    }
+
+    Symbol->Name        = Name.value;
+    Symbol->NameLen     = Name.ValueLen;
+    Symbol->Kind        = Kind;
+    Symbol->IsGlobal    = TRUE;
+    Symbol->IsConst     = IsConst;
+    Symbol->TypeName    = TypeName;
+    Symbol->TypeNameLen = TypeNameLen;
+    Symbol->Next        = Compiler->Symbols;
+    Compiler->Symbols   = Symbol;
+
+    return SbAppendFormat(&Compiler->Rodata, ".section .data\n.LG_%.*s:\n    .quad 0\n", (INT32)Name.ValueLen, Name.value);
 }
 
 STATIC BOOLEAN AddImmediateSymbol(COMPILER *Compiler, TOKEN Name, INT64 Value, TOKEN TypeName)
@@ -399,7 +424,7 @@ STATIC COMPILER_VALUE_KIND InferDeclarationKind(COMPILER *Compiler, AST_NODE *No
     }
     if (Decl != NULL && Decl->Right != NULL && Decl->Right->Type == AST_NODE_CALL && Decl->Right->Left != NULL && Decl->Right->Left->Type == AST_NODE_IDENTIFIER)
     {
-        if (TokenEquals(Decl->Right->Left->Token, "readfile") || TokenEquals(Decl->Right->Left->Token, "substr"))
+        if (TokenEquals(Decl->Right->Left->Token, "readfile") || TokenEquals(Decl->Right->Left->Token, "substr") || TokenEquals(Decl->Right->Left->Token, "arg"))
         {
             return COMPILER_VALUE_STRING;
         }
@@ -425,7 +450,7 @@ STATIC VOID CollectLocals(COMPILER *Compiler, AST_NODE *Node)
         return;
     }
 
-    if (Node->Type == AST_NODE_FUNCTION)
+    if (Node->Type == AST_NODE_FUNCTION || Node->Type == AST_NODE_TYPE_DECL || Node->Type == AST_NODE_ENUM || Node->Type == AST_NODE_ENUM_MEMBER || Node->Type == AST_NODE_STRUCT || Node->Type == AST_NODE_FIELD || Node->Type == AST_NODE_PARAM)
     {
         return;
     }
@@ -465,6 +490,73 @@ STATIC VOID CollectLocals(COMPILER *Compiler, AST_NODE *Node)
         CollectLocals(Compiler, Node->Children[Index]);
     }
     CollectLocals(Compiler, Node->Right);
+}
+
+STATIC VOID CollectGlobals(COMPILER *Compiler, AST_NODE *Program)
+{
+    UINT32 Index;
+
+    if (Program == NULL)
+    {
+        return;
+    }
+
+    for (Index = 0; Index < Program->ChildCount && !Compiler->HadError; Index++)
+    {
+        AST_NODE *Node;
+        UINT32    DeclIndex;
+
+        Node = Program->Children[Index];
+        if (Node == NULL || (Node->Type != AST_NODE_SET && Node->Type != AST_NODE_CONST))
+        {
+            continue;
+        }
+
+        for (DeclIndex = 0; DeclIndex < Node->ChildCount && !Compiler->HadError; DeclIndex++)
+        {
+            COMPILER_SYMBOL    *InitSymbol;
+            COMPILER_VALUE_KIND Kind;
+            CONST CHAR8        *TypeName;
+            UINT32              TypeNameLen;
+            AST_NODE           *Decl;
+
+            Decl        = Node->Children[DeclIndex];
+            Kind        = InferDeclarationKind(Compiler, Node, Decl);
+            TypeName    = Node->Left != NULL && Node->Left->Type == AST_NODE_IDENTIFIER ? Node->Left->Token.value : NULL;
+            TypeNameLen = Node->Left != NULL && Node->Left->Type == AST_NODE_IDENTIFIER ? Node->Left->Token.ValueLen : 0;
+            InitSymbol  = Decl->Right != NULL && Decl->Right->Type == AST_NODE_IDENTIFIER ? FindSymbol(Compiler, Decl->Right->Token) : NULL;
+            if (Kind == COMPILER_VALUE_ENUM && InitSymbol != NULL)
+            {
+                TypeName    = InitSymbol->TypeName;
+                TypeNameLen = InitSymbol->TypeNameLen;
+            }
+
+            AddGlobalSymbolTyped(Compiler, Decl->Token, Kind, Node->Type == AST_NODE_CONST, TypeName, TypeNameLen);
+        }
+    }
+}
+
+STATIC VOID CollectMainLocals(COMPILER *Compiler, AST_NODE *Program)
+{
+    UINT32 Index;
+
+    if (Program == NULL)
+    {
+        return;
+    }
+
+    for (Index = 0; Index < Program->ChildCount && !Compiler->HadError; Index++)
+    {
+        AST_NODE *Node;
+
+        Node = Program->Children[Index];
+        if (Node == NULL || Node->Type == AST_NODE_FUNCTION || Node->Type == AST_NODE_SET || Node->Type == AST_NODE_CONST || Node->Type == AST_NODE_TYPE_DECL)
+        {
+            continue;
+        }
+
+        CollectLocals(Compiler, Node);
+    }
 }
 
 STATIC INT64 ParseIntegerToken(TOKEN Token)
@@ -815,7 +907,7 @@ STATIC COMPILER_VALUE_KIND ExpressionKind(COMPILER *Compiler, AST_NODE *Node)
     }
     if (Node->Type == AST_NODE_CALL && Node->Left != NULL && Node->Left->Type == AST_NODE_IDENTIFIER)
     {
-        if (TokenEquals(Node->Left->Token, "readfile") || TokenEquals(Node->Left->Token, "substr"))
+        if (TokenEquals(Node->Left->Token, "readfile") || TokenEquals(Node->Left->Token, "substr") || TokenEquals(Node->Left->Token, "arg"))
         {
             return COMPILER_VALUE_STRING;
         }
@@ -926,6 +1018,26 @@ STATIC BOOLEAN CompileNativeBuiltinCall(COMPILER *Compiler, AST_NODE *Node)
             return CompileExpression(Compiler, Node->Children[0]) && SbAppend(&Compiler->Text, "    mov rax, qword ptr [rax]\n");
         }
         return CompileCallArgs(Compiler, Node, "strlen");
+    }
+
+    if (TokenEquals(Node->Left->Token, "argc"))
+    {
+        if (Node->ChildCount != 0)
+        {
+            CompilerError(Compiler, Node->Token, "argc expects no arguments");
+            return FALSE;
+        }
+        return SbAppend(&Compiler->Text, "    call nrt_argc\n");
+    }
+
+    if (TokenEquals(Node->Left->Token, "arg"))
+    {
+        if (Node->ChildCount != 1)
+        {
+            CompilerError(Compiler, Node->Token, "arg expects one argument");
+            return FALSE;
+        }
+        return CompileCallArgs(Compiler, Node, "nrt_arg");
     }
 
     if (TokenEquals(Node->Left->Token, "readfile"))
@@ -1091,8 +1203,7 @@ STATIC BOOLEAN EmitPrintf(COMPILER *Compiler, AST_NODE *Arg, COMPILER_VALUE_KIND
     {
         if (Compiler->Target == COMPILER_TARGET_WINDOWS_X86_64)
         {
-            CompilerError(Compiler, Arg != NULL ? Arg->Token : (TOKEN){0}, "array printing is not supported by Windows native compiler yet");
-            return FALSE;
+            return SbAppend(&Compiler->Text, "    mov rcx, rax\n    call nrt_print_array\n");
         }
         return SbAppend(&Compiler->Text, "    mov rdi, rax\n    call nrt_print_array\n");
     }
@@ -1436,6 +1547,10 @@ STATIC BOOLEAN CompileLValueAddress(COMPILER *Compiler, AST_NODE *Node)
             CompilerError(Compiler, Node->Token, "constant is not assignable");
             return FALSE;
         }
+        if (Symbol->IsGlobal)
+        {
+            return SbAppendFormat(&Compiler->Text, "    lea rax, [rip + .LG_%.*s]\n", (INT32)Symbol->NameLen, Symbol->Name);
+        }
         return SbAppendFormat(&Compiler->Text, "    lea rax, [rbp - %d]\n", Symbol->Offset);
     }
 
@@ -1548,14 +1663,11 @@ STATIC BOOLEAN CheckAssignable(COMPILER *Compiler, AST_NODE *Node)
 STATIC BOOLEAN CompileArrayLiteral(COMPILER *Compiler, AST_NODE *Node)
 {
     UINT32 Index;
+    CONST CHAR8 *LengthRegister;
 
-    if (Compiler->Target == COMPILER_TARGET_WINDOWS_X86_64)
-    {
-        CompilerError(Compiler, Node->Token, "arrays are not supported by Windows native compiler yet");
-        return FALSE;
-    }
+    LengthRegister = Compiler->Target == COMPILER_TARGET_WINDOWS_X86_64 ? "rcx" : "rdi";
 
-    if (!SbAppendFormat(&Compiler->Text, "    mov rdi, %u\n    call nrt_array_new\n    push rax\n", Node->ChildCount))
+    if (!SbAppendFormat(&Compiler->Text, "    mov %s, %u\n    call nrt_array_new\n    push rax\n", LengthRegister, Node->ChildCount))
     {
         return FALSE;
     }
@@ -1573,18 +1685,16 @@ STATIC BOOLEAN CompileArrayLiteral(COMPILER *Compiler, AST_NODE *Node)
 
 STATIC BOOLEAN CompileArrayNew(COMPILER *Compiler, AST_NODE *SizeNode)
 {
-    if (Compiler->Target == COMPILER_TARGET_WINDOWS_X86_64)
-    {
-        CompilerError(Compiler, SizeNode != NULL ? SizeNode->Token : (TOKEN){0}, "arrays are not supported by Windows native compiler yet");
-        return FALSE;
-    }
+    CONST CHAR8 *LengthRegister;
+
+    LengthRegister = Compiler->Target == COMPILER_TARGET_WINDOWS_X86_64 ? "rcx" : "rdi";
 
     if (SizeNode == NULL)
     {
-        return SbAppend(&Compiler->Text, "    xor rdi, rdi\n    call nrt_array_new\n");
+        return SbAppendFormat(&Compiler->Text, "    xor %s, %s\n    call nrt_array_new\n", LengthRegister, LengthRegister);
     }
 
-    return CompileExpression(Compiler, SizeNode) && SbAppend(&Compiler->Text, "    mov rdi, rax\n    call nrt_array_new\n");
+    return CompileExpression(Compiler, SizeNode) && SbAppendFormat(&Compiler->Text, "    mov %s, rax\n    call nrt_array_new\n", LengthRegister);
 }
 
 STATIC BOOLEAN CompileStructNew(COMPILER *Compiler, TOKEN Token, AST_NODE *TypeDecl)
@@ -1670,6 +1780,10 @@ STATIC BOOLEAN CompileExpression(COMPILER *Compiler, AST_NODE *Node)
         if (Symbol->IsImmediate)
         {
             return SbAppendFormat(&Compiler->Text, "    mov rax, %lld\n", (long long)Symbol->Immediate);
+        }
+        if (Symbol->IsGlobal)
+        {
+            return SbAppendFormat(&Compiler->Text, "    mov rax, qword ptr [rip + .LG_%.*s]\n", (INT32)Symbol->NameLen, Symbol->Name);
         }
         return SbAppendFormat(&Compiler->Text, "    mov rax, qword ptr [rbp - %d]\n", Symbol->Offset);
     case AST_NODE_UNARY:
@@ -1899,7 +2013,15 @@ STATIC BOOLEAN CompileDeclaration(COMPILER *Compiler, AST_NODE *Node)
             return FALSE;
         }
 
-        if (!SbAppendFormat(&Compiler->Text, "    mov qword ptr [rbp - %d], rax\n", Symbol->Offset))
+        if (Symbol->IsGlobal)
+        {
+            if (!SbAppendFormat(&Compiler->Text, "    mov qword ptr [rip + .LG_%.*s], rax\n", (INT32)Symbol->NameLen, Symbol->Name))
+            {
+                CompilerError(Compiler, Decl->Token, "out of memory");
+                return FALSE;
+            }
+        }
+        else if (!SbAppendFormat(&Compiler->Text, "    mov qword ptr [rbp - %d], rax\n", Symbol->Offset))
         {
             CompilerError(Compiler, Decl->Token, "out of memory");
             return FALSE;
@@ -2131,6 +2253,48 @@ STATIC VOID FreeSymbolList(COMPILER_SYMBOL *Symbol)
     }
 }
 
+STATIC COMPILER_SYMBOL *CloneSymbolList(COMPILER *Compiler, COMPILER_SYMBOL *Symbols)
+{
+    COMPILER_SYMBOL *Head;
+    COMPILER_SYMBOL *Tail;
+
+    Head = NULL;
+    Tail = NULL;
+    while (Symbols != NULL)
+    {
+        COMPILER_SYMBOL *Copy;
+
+        if (!Symbols->IsGlobal && !Symbols->IsImmediate)
+        {
+            Symbols = Symbols->Next;
+            continue;
+        }
+
+        Copy = (COMPILER_SYMBOL *)calloc(1, sizeof(COMPILER_SYMBOL));
+        if (Copy == NULL)
+        {
+            CompilerError(Compiler, (TOKEN){0}, "out of memory");
+            FreeSymbolList(Head);
+            return NULL;
+        }
+
+        *Copy = *Symbols;
+        Copy->Next = NULL;
+        if (Tail == NULL)
+        {
+            Head = Copy;
+        }
+        else
+        {
+            Tail->Next = Copy;
+        }
+        Tail = Copy;
+        Symbols = Symbols->Next;
+    }
+
+    return Head;
+}
+
 STATIC COMPILER_VALUE_KIND ParamKind(COMPILER *Compiler, AST_NODE *Param)
 {
     if (Param == NULL)
@@ -2162,12 +2326,19 @@ STATIC BOOLEAN CompileFunctionDefinition(COMPILER *Compiler, AST_NODE *Function)
     SavedReturnLabel = Compiler->ReturnLabel;
     SavedLoopDepth  = Compiler->LoopDepth;
 
-    Compiler->Symbols    = NULL;
+    Compiler->Symbols    = CloneSymbolList(Compiler, SavedSymbols);
     Compiler->LocalBytes = 0;
     Compiler->LoopDepth  = 0;
     Compiler->ReturnLabel = NewLabel(Compiler);
+    if (Compiler->HadError)
+    {
+        Compiler->Symbols = SavedSymbols;
+        Compiler->LocalBytes = SavedLocalBytes;
+        Compiler->ReturnLabel = SavedReturnLabel;
+        Compiler->LoopDepth = SavedLoopDepth;
+        return FALSE;
+    }
 
-    CollectEnumConstants(Compiler, Compiler->Program);
     for (Index = 0; Index < Function->ChildCount && !Compiler->HadError; Index++)
     {
         AST_NODE *Param = Function->Children[Index];
@@ -2192,6 +2363,10 @@ STATIC BOOLEAN CompileFunctionDefinition(COMPILER *Compiler, AST_NODE *Function)
     }
 
     StackBytes = (Compiler->LocalBytes + 15u) & ~15u;
+    if (Compiler->Target == COMPILER_TARGET_WINDOWS_X86_64)
+    {
+        StackBytes += 32u;
+    }
     if (!SbAppendFormat(&Compiler->Text, "nfn_%.*s:\n    push rbp\n    mov rbp, rsp\n", (INT32)Function->Token.ValueLen, Function->Token.value) || (StackBytes > 0 && !SbAppendFormat(&Compiler->Text, "    sub rsp, %u\n", StackBytes)))
     {
         FreeSymbolList(Compiler->Symbols);
@@ -2260,6 +2435,20 @@ STATIC BOOLEAN CompileFunctions(COMPILER *Compiler)
 STATIC BOOLEAN AppendLinuxRuntimeHelpers(COMPILER *Compiler)
 {
     return SbAppend(&Compiler->Text,
+        "nrt_argc:\n"
+        "    mov rax, qword ptr [rip + .N_argc]\n"
+        "    ret\n"
+        "nrt_arg:\n"
+        "    cmp rdi, 0\n"
+        "    jl .L_nrt_arg_empty\n"
+        "    cmp rdi, qword ptr [rip + .N_argc]\n"
+        "    jge .L_nrt_arg_empty\n"
+        "    mov rax, qword ptr [rip + .N_argv]\n"
+        "    mov rax, qword ptr [rax + rdi * 8]\n"
+        "    ret\n"
+        ".L_nrt_arg_empty:\n"
+        "    lea rax, [rip + .LC_empty]\n"
+        "    ret\n"
         "nrt_array_new:\n"
         "    push rbp\n"
         "    mov rbp, rsp\n"
@@ -2498,6 +2687,74 @@ STATIC BOOLEAN AppendLinuxRuntimeHelpers(COMPILER *Compiler)
         "    ret\n");
 }
 
+STATIC BOOLEAN AppendWindowsRuntimeHelpers(COMPILER *Compiler)
+{
+    return SbAppend(&Compiler->Text,
+        "nrt_argc:\n"
+        "    mov rax, qword ptr [rip + .N_argc]\n"
+        "    ret\n"
+        "nrt_arg:\n"
+        "    cmp rcx, 0\n"
+        "    jl .L_nrt_arg_empty\n"
+        "    cmp rcx, qword ptr [rip + .N_argc]\n"
+        "    jge .L_nrt_arg_empty\n"
+        "    mov rax, qword ptr [rip + .N_argv]\n"
+        "    mov rax, qword ptr [rax + rcx * 8]\n"
+        "    ret\n"
+        ".L_nrt_arg_empty:\n"
+        "    lea rax, [rip + .LC_empty]\n"
+        "    ret\n"
+        "nrt_array_new:\n"
+        "    push rbp\n"
+        "    mov rbp, rsp\n"
+        "    sub rsp, 48\n"
+        "    mov qword ptr [rbp - 8], rcx\n"
+        "    add rcx, 1\n"
+        "    mov rdx, 8\n"
+        "    call calloc\n"
+        "    cmp rax, 0\n"
+        "    je .L_nrt_array_new_done\n"
+        "    mov r8, qword ptr [rbp - 8]\n"
+        "    mov qword ptr [rax], r8\n"
+        ".L_nrt_array_new_done:\n"
+        "    leave\n"
+        "    ret\n"
+        "nrt_print_array:\n"
+        "    push rbp\n"
+        "    mov rbp, rsp\n"
+        "    sub rsp, 48\n"
+        "    mov qword ptr [rbp - 8], rcx\n"
+        "    xor r8, r8\n"
+        "    mov qword ptr [rbp - 16], r8\n"
+        "    lea rcx, [rip + .LC_fmt_str]\n"
+        "    lea rdx, [rip + .LC_arr_open]\n"
+        "    call printf\n"
+        ".L_nrt_print_array_loop:\n"
+        "    mov rdx, qword ptr [rbp - 8]\n"
+        "    mov r8, qword ptr [rbp - 16]\n"
+        "    cmp r8, qword ptr [rdx]\n"
+        "    jge .L_nrt_print_array_done\n"
+        "    cmp r8, 0\n"
+        "    je .L_nrt_print_array_value\n"
+        "    lea rcx, [rip + .LC_fmt_str]\n"
+        "    lea rdx, [rip + .LC_arr_comma]\n"
+        "    call printf\n"
+        ".L_nrt_print_array_value:\n"
+        "    mov r9, qword ptr [rbp - 8]\n"
+        "    mov r8, qword ptr [rbp - 16]\n"
+        "    mov rdx, qword ptr [r9 + 8 + r8 * 8]\n"
+        "    lea rcx, [rip + .LC_fmt_int]\n"
+        "    call printf\n"
+        "    add qword ptr [rbp - 16], 1\n"
+        "    jmp .L_nrt_print_array_loop\n"
+        ".L_nrt_print_array_done:\n"
+        "    lea rcx, [rip + .LC_fmt_str]\n"
+        "    lea rdx, [rip + .LC_arr_close]\n"
+        "    call printf\n"
+        "    leave\n"
+        "    ret\n");
+}
+
 STATIC VOID FreeCompiler(COMPILER *Compiler)
 {
     FreeSymbolList(Compiler->Symbols);
@@ -2522,14 +2779,15 @@ BOOLEAN CompilerEmitAssembly(AST_NODE *Program, CONST CHAR8 *SourceCode, CONST C
         return FALSE;
     }
 
-    if (!SbAppend(&Compiler.Rodata, Target == COMPILER_TARGET_WINDOWS_X86_64 ? ".section .rdata,\"dr\"\n.LC_fmt_int:\n    .asciz \"%lld\"\n.LC_fmt_char:\n    .asciz \"%c\"\n.LC_fmt_str:\n    .asciz \"%s\"\n.LC_true:\n    .asciz \"TRUE\"\n.LC_false:\n    .asciz \"FALSE\"\n.LC_empty:\n    .asciz \"\"\n.LC_mode_rb:\n    .asciz \"rb\"\n.LC_mode_wb:\n    .asciz \"wb\"\n.LC_mode_ab:\n    .asciz \"ab\"\n.LC_arr_open:\n    .asciz \"[\"\n.LC_arr_comma:\n    .asciz \", \"\n.LC_arr_close:\n    .asciz \"]\"\n" : ".section .rodata\n.LC_fmt_int:\n    .asciz \"%lld\"\n.LC_fmt_char:\n    .asciz \"%c\"\n.LC_fmt_str:\n    .asciz \"%s\"\n.LC_true:\n    .asciz \"TRUE\"\n.LC_false:\n    .asciz \"FALSE\"\n.LC_empty:\n    .asciz \"\"\n.LC_mode_rb:\n    .asciz \"rb\"\n.LC_mode_wb:\n    .asciz \"wb\"\n.LC_mode_ab:\n    .asciz \"ab\"\n.LC_arr_open:\n    .asciz \"[\"\n.LC_arr_comma:\n    .asciz \", \"\n.LC_arr_close:\n    .asciz \"]\"\n"))
+    if (!SbAppend(&Compiler.Rodata, Target == COMPILER_TARGET_WINDOWS_X86_64 ? ".section .rdata,\"dr\"\n.LC_fmt_int:\n    .asciz \"%lld\"\n.LC_fmt_char:\n    .asciz \"%c\"\n.LC_fmt_str:\n    .asciz \"%s\"\n.LC_true:\n    .asciz \"TRUE\"\n.LC_false:\n    .asciz \"FALSE\"\n.LC_empty:\n    .asciz \"\"\n.LC_mode_rb:\n    .asciz \"rb\"\n.LC_mode_wb:\n    .asciz \"wb\"\n.LC_mode_ab:\n    .asciz \"ab\"\n.LC_arr_open:\n    .asciz \"[\"\n.LC_arr_comma:\n    .asciz \", \"\n.LC_arr_close:\n    .asciz \"]\"\n.section .data\n.N_argc:\n    .quad 0\n.N_argv:\n    .quad 0\n" : ".section .rodata\n.LC_fmt_int:\n    .asciz \"%lld\"\n.LC_fmt_char:\n    .asciz \"%c\"\n.LC_fmt_str:\n    .asciz \"%s\"\n.LC_true:\n    .asciz \"TRUE\"\n.LC_false:\n    .asciz \"FALSE\"\n.LC_empty:\n    .asciz \"\"\n.LC_mode_rb:\n    .asciz \"rb\"\n.LC_mode_wb:\n    .asciz \"wb\"\n.LC_mode_ab:\n    .asciz \"ab\"\n.LC_arr_open:\n    .asciz \"[\"\n.LC_arr_comma:\n    .asciz \", \"\n.LC_arr_close:\n    .asciz \"]\"\n.section .data\n.N_argc:\n    .quad 0\n.N_argv:\n    .quad 0\n"))
     {
         FreeCompiler(&Compiler);
         return FALSE;
     }
 
     CollectEnumConstants(&Compiler, Program);
-    CollectLocals(&Compiler, Program);
+    CollectGlobals(&Compiler, Program);
+    CollectMainLocals(&Compiler, Program);
     if (Compiler.HadError)
     {
         FreeCompiler(&Compiler);
@@ -2539,7 +2797,9 @@ BOOLEAN CompilerEmitAssembly(AST_NODE *Program, CONST CHAR8 *SourceCode, CONST C
     Compiler.ReturnLabel = NewLabel(&Compiler);
     StackBytes      = (Compiler.LocalBytes + 15u) & ~15u;
     TotalStackBytes = Target == COMPILER_TARGET_WINDOWS_X86_64 ? StackBytes + 32u : StackBytes;
-    if (!SbAppend(&Compiler.Text, ".intel_syntax noprefix\n.extern printf\n.extern strlen\n.extern fopen\n.extern fseek\n.extern ftell\n.extern fread\n.extern fwrite\n.extern fclose\n.extern malloc\n.extern calloc\n.extern memcpy\n.extern fgets\n.extern strtoll\n.extern stdin\n.global main\n.section .text\nmain:\n    push rbp\n    mov rbp, rsp\n") || (TotalStackBytes > 0 && !SbAppendFormat(&Compiler.Text, "    sub rsp, %u\n", TotalStackBytes)))
+    if (!SbAppend(&Compiler.Text, ".intel_syntax noprefix\n.extern printf\n.extern strlen\n.extern fopen\n.extern fseek\n.extern ftell\n.extern fread\n.extern fwrite\n.extern fclose\n.extern malloc\n.extern calloc\n.extern memcpy\n.extern fgets\n.extern strtoll\n.extern stdin\n.global main\n.section .text\nmain:\n    push rbp\n    mov rbp, rsp\n") ||
+        !SbAppend(&Compiler.Text, Target == COMPILER_TARGET_WINDOWS_X86_64 ? "    sub rcx, 1\n    add rdx, 8\n    mov qword ptr [rip + .N_argc], rcx\n    mov qword ptr [rip + .N_argv], rdx\n" : "    sub rdi, 1\n    add rsi, 8\n    mov qword ptr [rip + .N_argc], rdi\n    mov qword ptr [rip + .N_argv], rsi\n") ||
+        (TotalStackBytes > 0 && !SbAppendFormat(&Compiler.Text, "    sub rsp, %u\n", TotalStackBytes)))
     {
         FreeCompiler(&Compiler);
         return FALSE;
@@ -2563,7 +2823,15 @@ BOOLEAN CompilerEmitAssembly(AST_NODE *Program, CONST CHAR8 *SourceCode, CONST C
         return FALSE;
     }
 
-    if (Target != COMPILER_TARGET_WINDOWS_X86_64 && !AppendLinuxRuntimeHelpers(&Compiler))
+    if (Target == COMPILER_TARGET_WINDOWS_X86_64)
+    {
+        if (!AppendWindowsRuntimeHelpers(&Compiler))
+        {
+            FreeCompiler(&Compiler);
+            return FALSE;
+        }
+    }
+    else if (!AppendLinuxRuntimeHelpers(&Compiler))
     {
         FreeCompiler(&Compiler);
         return FALSE;

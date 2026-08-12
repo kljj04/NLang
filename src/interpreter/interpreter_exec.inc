@@ -223,6 +223,9 @@ STATIC VOID ExecuteLoop(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
         if (CounterNode->Type == AST_NODE_SET)
         {
             VALUE InitialValue;
+            TOKEN DeclaredType;
+            BOOLEAN HasDeclaredType;
+            BOOLEAN IsPointerDecl;
 
             if (CounterNode->ChildCount != 1)
             {
@@ -230,21 +233,34 @@ STATIC VOID ExecuteLoop(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
             }
             else
             {
+                HasDeclaredType = CounterNode->Left != NULL && CounterNode->Left->Type == AST_NODE_IDENTIFIER;
+                memset(&DeclaredType, 0, sizeof(DeclaredType));
+                if (HasDeclaredType)
+                {
+                    DeclaredType = CounterNode->Left->Token;
+                }
+
                 CounterNode = CounterNode->Children[0];
                 if (EnvFind(Env, CounterNode->Token.value, CounterNode->Token.ValueLen) != NULL)
                 {
-                    InterpreterErrorAt(Interpreter, CounterNode->Token, "loop variable already defined; omit set");
+                    InterpreterErrorAt(Interpreter, CounterNode->Token, "loop variable already defined; omit declaration");
                 }
                 else
                 {
-                    InitialValue = ValueInt(0);
+                    IsPointerDecl = (CounterNode->Flags & AST_NODE_FLAG_POINTER_DECL) != 0;
+                    InitialValue = HasDeclaredType ? DefaultValueForDeclaredType(Interpreter, Env, DeclaredType) : ValueInt(0);
                     if (CounterNode->Right != NULL)
                     {
                         InitialValue = EvalExpression(Interpreter, Env, CounterNode->Right);
                     }
+                    if (!Interpreter->HadError && HasDeclaredType && !CoerceStorageValue(Interpreter, Env, CounterNode->Right != NULL ? CounterNode->Right->Token : CounterNode->Token, DeclaredType.value, DeclaredType.ValueLen, IsPointerDecl, &InitialValue))
+                    {
+                        Interpreter->LoopDepth--;
+                        return;
+                    }
                     if (!Interpreter->HadError)
                     {
-                        Counter = EnvDefine(Interpreter, Env, CounterNode->Token, InitialValue, FALSE, (CounterNode->Flags & AST_NODE_FLAG_POINTER_DECL) != 0);
+                        Counter = EnvDefineTyped(Interpreter, Env, CounterNode->Token, InitialValue, FALSE, IsPointerDecl, HasDeclaredType ? DeclaredType.value : NULL, HasDeclaredType ? DeclaredType.ValueLen : 0);
                     }
                 }
             }
@@ -417,13 +433,15 @@ STATIC VOID ExecuteStatement(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
     }
 }
 
-BOOLEAN InterpreterExecute(AST_NODE *Program, CONST CHAR8 *SourceCode)
+BOOLEAN InterpreterExecuteWithArgs(AST_NODE *Program, CONST CHAR8 *SourceCode, INT32 Argc, CHAR8 **Argv)
 {
     INTERPRETER Interpreter;
     UINT32      Index;
 
     memset(&Interpreter, 0, sizeof(Interpreter));
     Interpreter.SourceCode = SourceCode;
+    Interpreter.Argc       = Argc;
+    Interpreter.Argv       = Argv;
 
     for (Index = 0; Index < Program->ChildCount && !Interpreter.HadError && Interpreter.Signal == SIGNAL_NONE; Index++)
     {
@@ -438,4 +456,9 @@ BOOLEAN InterpreterExecute(AST_NODE *Program, CONST CHAR8 *SourceCode)
 
     EnvFree(&Interpreter.Global);
     return !Interpreter.HadError;
+}
+
+BOOLEAN InterpreterExecute(AST_NODE *Program, CONST CHAR8 *SourceCode)
+{
+    return InterpreterExecuteWithArgs(Program, SourceCode, 0, NULL);
 }

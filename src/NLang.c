@@ -219,6 +219,289 @@ STATIC CHAR8 *ReadFile(CONST CHAR8 *Path)
     return Buffer;
 }
 
+STATIC BOOLEAN IsSpaceChar(CHAR8 Ch)
+{
+    return Ch == ' ' || Ch == '\t' || Ch == '\r' || Ch == '\n';
+}
+
+STATIC CONST CHAR8 *BaseNameStart(CONST CHAR8 *Path)
+{
+    CONST CHAR8 *Slash;
+    CONST CHAR8 *BackSlash;
+
+    Slash     = strrchr(Path, '/');
+    BackSlash = strrchr(Path, '\\');
+    if (Slash == NULL || (BackSlash != NULL && BackSlash > Slash))
+    {
+        Slash = BackSlash;
+    }
+
+    return Slash == NULL ? Path : Slash + 1;
+}
+
+STATIC CHAR8 *DupString(CONST CHAR8 *Text)
+{
+    UINT32 Len;
+    CHAR8 *Copy;
+
+    Len  = (UINT32)strlen(Text);
+    Copy = (CHAR8 *)malloc((size_t)Len + 1);
+    if (Copy == NULL)
+    {
+        return NULL;
+    }
+
+    memcpy(Copy, Text, Len + 1);
+    return Copy;
+}
+
+STATIC CHAR8 *DupDirName(CONST CHAR8 *Path)
+{
+    CONST CHAR8 *Base;
+    UINT32       Len;
+    CHAR8       *Dir;
+
+    Base = BaseNameStart(Path);
+    Len  = (UINT32)(Base - Path);
+    if (Len == 0)
+    {
+        return DupString(".");
+    }
+
+    Dir = (CHAR8 *)malloc((size_t)Len + 1);
+    if (Dir == NULL)
+    {
+        return NULL;
+    }
+
+    memcpy(Dir, Path, Len);
+    Dir[Len] = 0;
+    return Dir;
+}
+
+STATIC CHAR8 *JoinPath(CONST CHAR8 *Dir, CONST CHAR8 *Name)
+{
+    UINT32 DirLen;
+    UINT32 NameLen;
+    UINT32 NeedsSlash;
+    CHAR8 *Path;
+
+    if (Name[0] == '/' || (Name[0] != 0 && Name[1] == ':'))
+    {
+        return DupString(Name);
+    }
+
+    DirLen     = (UINT32)strlen(Dir);
+    NameLen    = (UINT32)strlen(Name);
+    NeedsSlash = DirLen > 0 && Dir[DirLen - 1] != '/' && Dir[DirLen - 1] != '\\';
+    Path       = (CHAR8 *)malloc((size_t)DirLen + NeedsSlash + NameLen + 1);
+    if (Path == NULL)
+    {
+        return NULL;
+    }
+
+    memcpy(Path, Dir, DirLen);
+    if (NeedsSlash)
+    {
+        Path[DirLen] = '/';
+    }
+    memcpy(Path + DirLen + NeedsSlash, Name, NameLen);
+    Path[DirLen + NeedsSlash + NameLen] = 0;
+    return Path;
+}
+
+STATIC BOOLEAN AppendBytes(CHAR8 **Buffer, UINT32 *Len, UINT32 *Capacity, CONST CHAR8 *Text, UINT32 TextLen)
+{
+    CHAR8 *NewBuffer;
+    UINT32 NewCapacity;
+
+    if (*Len + TextLen + 1 <= *Capacity)
+    {
+        memcpy(*Buffer + *Len, Text, TextLen);
+        *Len += TextLen;
+        (*Buffer)[*Len] = 0;
+        return TRUE;
+    }
+
+    NewCapacity = *Capacity == 0 ? 4096 : *Capacity;
+    while (NewCapacity < *Len + TextLen + 1)
+    {
+        NewCapacity *= 2;
+    }
+
+    NewBuffer = (CHAR8 *)realloc(*Buffer, NewCapacity);
+    if (NewBuffer == NULL)
+    {
+        return FALSE;
+    }
+
+    *Buffer   = NewBuffer;
+    *Capacity = NewCapacity;
+    memcpy(*Buffer + *Len, Text, TextLen);
+    *Len += TextLen;
+    (*Buffer)[*Len] = 0;
+    return TRUE;
+}
+
+STATIC BOOLEAN ParseIncludeLine(CONST CHAR8 *Line, UINT32 LineLen, CHAR8 **OutPath)
+{
+    UINT32 Index;
+    UINT32 Start;
+    UINT32 PathLen;
+    CHAR8 *Path;
+
+    Index = 0;
+    while (Index < LineLen && (Line[Index] == ' ' || Line[Index] == '\t'))
+    {
+        Index++;
+    }
+
+    if (Index + 7 > LineLen || strncmp(Line + Index, "include", 7) != 0 || (Index + 7 < LineLen && !IsSpaceChar(Line[Index + 7])))
+    {
+        return FALSE;
+    }
+
+    Index += 7;
+    while (Index < LineLen && (Line[Index] == ' ' || Line[Index] == '\t'))
+    {
+        Index++;
+    }
+    if (Index >= LineLen || Line[Index] != '"')
+    {
+        return FALSE;
+    }
+
+    Index++;
+    Start = Index;
+    while (Index < LineLen && Line[Index] != '"')
+    {
+        Index++;
+    }
+    if (Index >= LineLen)
+    {
+        return FALSE;
+    }
+
+    PathLen = Index - Start;
+    Path    = (CHAR8 *)malloc((size_t)PathLen + 1);
+    if (Path == NULL)
+    {
+        return FALSE;
+    }
+
+    memcpy(Path, Line + Start, PathLen);
+    Path[PathLen] = 0;
+    *OutPath = Path;
+    return TRUE;
+}
+
+STATIC CHAR8 *ExpandIncludes(CONST CHAR8 *Path, CONST CHAR8 *Source, UINT32 Depth)
+{
+    CHAR8       *Output;
+    CHAR8       *Dir;
+    UINT32       OutputLen;
+    UINT32       OutputCapacity;
+    CONST CHAR8 *LineStart;
+
+    if (Depth > 32)
+    {
+        fprintf(stderr, "nlang: include nesting too deep: %s\n", Path);
+        return NULL;
+    }
+
+    Output         = NULL;
+    OutputLen      = 0;
+    OutputCapacity = 0;
+    Dir            = DupDirName(Path);
+    if (Dir == NULL)
+    {
+        fprintf(stderr, "nlang: out of memory while expanding includes\n");
+        return NULL;
+    }
+
+    LineStart = Source;
+    while (*LineStart != 0)
+    {
+        CONST CHAR8 *LineEnd;
+        UINT32       LineLen;
+        CHAR8       *IncludeName;
+
+        LineEnd = LineStart;
+        while (*LineEnd != 0 && *LineEnd != '\n')
+        {
+            LineEnd++;
+        }
+
+        LineLen     = (UINT32)(LineEnd - LineStart);
+        IncludeName = NULL;
+        if (ParseIncludeLine(LineStart, LineLen, &IncludeName))
+        {
+            CHAR8 *IncludePath;
+            CHAR8 *IncludeSource;
+            CHAR8 *Expanded;
+
+            IncludePath = JoinPath(Dir, IncludeName);
+            free(IncludeName);
+            if (IncludePath == NULL)
+            {
+                free(Dir);
+                free(Output);
+                fprintf(stderr, "nlang: out of memory while expanding includes\n");
+                return NULL;
+            }
+
+            IncludeSource = ReadFile(IncludePath);
+            if (IncludeSource == NULL)
+            {
+                free(IncludePath);
+                free(Dir);
+                free(Output);
+                return NULL;
+            }
+
+            Expanded = ExpandIncludes(IncludePath, IncludeSource, Depth + 1);
+            free(IncludeSource);
+            free(IncludePath);
+            if (Expanded == NULL)
+            {
+                free(Dir);
+                free(Output);
+                return NULL;
+            }
+
+            if (!AppendBytes(&Output, &OutputLen, &OutputCapacity, Expanded, (UINT32)strlen(Expanded)) || !AppendBytes(&Output, &OutputLen, &OutputCapacity, "\n", 1))
+            {
+                free(Expanded);
+                free(Dir);
+                free(Output);
+                fprintf(stderr, "nlang: out of memory while expanding includes\n");
+                return NULL;
+            }
+            free(Expanded);
+        }
+        else
+        {
+            if (!AppendBytes(&Output, &OutputLen, &OutputCapacity, LineStart, LineLen) || (*LineEnd == '\n' && !AppendBytes(&Output, &OutputLen, &OutputCapacity, "\n", 1)))
+            {
+                free(Dir);
+                free(Output);
+                fprintf(stderr, "nlang: out of memory while expanding includes\n");
+                return NULL;
+            }
+        }
+
+        LineStart = *LineEnd == '\n' ? LineEnd + 1 : LineEnd;
+    }
+
+    if (Output == NULL && !AppendBytes(&Output, &OutputLen, &OutputCapacity, "", 0))
+    {
+        fprintf(stderr, "nlang: out of memory while expanding includes\n");
+    }
+
+    free(Dir);
+    return Output;
+}
+
 STATIC VOID DumpTokens(CONST CHAR8 *SourceCode)
 {
     LEXER Lexer;
@@ -265,7 +548,7 @@ STATIC BOOLEAN DumpAst(CONST CHAR8 *SourceCode)
     return TRUE;
 }
 
-STATIC BOOLEAN ExecuteSource(CONST CHAR8 *SourceCode)
+STATIC BOOLEAN ExecuteSource(CONST CHAR8 *SourceCode, INT32 ProgramArgc, CHAR8 **ProgramArgv)
 {
     AST_NODE *Program;
     BOOLEAN   Succeeded;
@@ -276,7 +559,7 @@ STATIC BOOLEAN ExecuteSource(CONST CHAR8 *SourceCode)
         return FALSE;
     }
 
-    Succeeded = InterpreterExecute(Program, SourceCode);
+    Succeeded = InterpreterExecuteWithArgs(Program, SourceCode, ProgramArgc, ProgramArgv);
     AstFree(Program);
     return Succeeded;
 }
@@ -318,6 +601,7 @@ STATIC BOOLEAN CompileSource(CONST CHAR8 *SourceCode, CONST CHAR8 *OutputPath, B
 INT32 main(INT32 Argc, CHAR8 **Argv)
 {
     CHAR8          *SourceCode;
+    CHAR8          *ExpandedSourceCode;
     CONST CHAR8    *OutputPath;
     BOOLEAN         EmitAssembly;
     BOOLEAN         DumpTokenMode;
@@ -326,6 +610,7 @@ INT32 main(INT32 Argc, CHAR8 **Argv)
     COMPILER_TARGET Target;
     INT32           ExitCode;
     INT32           Index;
+    INT32           ProgramArgStart;
 
     if (Argc < 2)
     {
@@ -339,6 +624,7 @@ INT32 main(INT32 Argc, CHAR8 **Argv)
     DumpAstMode   = FALSE;
     TargetWasSet  = FALSE;
     Target        = COMPILER_TARGET_LINUX_X86_64;
+    ProgramArgStart = Argc;
 
     for (Index = 2; Index < Argc; Index++)
     {
@@ -390,9 +676,21 @@ INT32 main(INT32 Argc, CHAR8 **Argv)
         }
         else
         {
-            PrintUsage(Argv[0]);
-            return EXIT_FAILURE;
+            if (Argv[Index][0] == '-')
+            {
+                PrintUsage(Argv[0]);
+                return EXIT_FAILURE;
+            }
+
+            ProgramArgStart = Index;
+            break;
         }
+    }
+
+    if (ProgramArgStart < Argc && (DumpTokenMode || DumpAstMode || OutputPath != NULL || EmitAssembly))
+    {
+        PrintUsage(Argv[0]);
+        return EXIT_FAILURE;
     }
 
     if ((DumpTokenMode || DumpAstMode) && (OutputPath != NULL || EmitAssembly || (DumpTokenMode && DumpAstMode)))
@@ -418,6 +716,13 @@ INT32 main(INT32 Argc, CHAR8 **Argv)
     {
         return EXIT_FAILURE;
     }
+    ExpandedSourceCode = ExpandIncludes(Argv[1], SourceCode, 0);
+    free(SourceCode);
+    SourceCode = ExpandedSourceCode;
+    if (SourceCode == NULL)
+    {
+        return EXIT_FAILURE;
+    }
 
     if (DumpTokenMode)
     {
@@ -438,7 +743,7 @@ INT32 main(INT32 Argc, CHAR8 **Argv)
     }
     else
     {
-        ExitCode = ExecuteSource(SourceCode) ? EXIT_SUCCESS : EXIT_FAILURE;
+        ExitCode = ExecuteSource(SourceCode, Argc - ProgramArgStart, Argv + ProgramArgStart) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
     free(SourceCode);

@@ -645,6 +645,46 @@ STATIC VALUE EvalBuiltinRead(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
     return Value;
 }
 
+STATIC VALUE EvalBuiltinArgc(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
+{
+    (VOID)Env;
+
+    if (!ExpectBuiltinArgCount(Interpreter, Node, 0, "argc"))
+    {
+        return ValueVoid();
+    }
+
+    return ValueInt(Interpreter->Argc);
+}
+
+STATIC VALUE EvalBuiltinArg(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
+{
+    VALUE IndexValue;
+    INT64 Index;
+
+    (VOID)Env;
+
+    if (!ExpectBuiltinArgCount(Interpreter, Node, 1, "arg"))
+    {
+        return ValueVoid();
+    }
+
+    IndexValue = EvalExpression(Interpreter, Env, Node->Children[0]);
+    if (Interpreter->HadError || !ValueIsNumeric(IndexValue))
+    {
+        InterpreterErrorAt(Interpreter, Node->Children[0]->Token, "arg index must be numeric");
+        return ValueVoid();
+    }
+
+    Index = ValueAsInt(IndexValue);
+    if (Index < 0 || Index >= Interpreter->Argc)
+    {
+        return ValueString("", 0);
+    }
+
+    return ValueString(Interpreter->Argv[Index], (UINT32)strlen(Interpreter->Argv[Index]));
+}
+
 STATIC BOOLEAN ExpectBuiltinArgCount(INTERPRETER *Interpreter, AST_NODE *Node, UINT32 Count, CONST CHAR8 *Name)
 {
     CHAR8 Message[128];
@@ -1061,6 +1101,14 @@ STATIC VALUE EvalCall(INTERPRETER *Interpreter, ENV *Env, AST_NODE *Node)
         if (TokenEquals(&Node->Left->Token, "read"))
         {
             return EvalBuiltinRead(Interpreter, Env, Node);
+        }
+        if (TokenEquals(&Node->Left->Token, "argc"))
+        {
+            return EvalBuiltinArgc(Interpreter, Env, Node);
+        }
+        if (TokenEquals(&Node->Left->Token, "arg"))
+        {
+            return EvalBuiltinArg(Interpreter, Env, Node);
         }
         if (TokenEquals(&Node->Left->Token, "readfile"))
         {
